@@ -33,3 +33,9 @@ not yet checked against the book are flagged `confirmed_from_book: false`.
 Everything the screener shows is a mechanical reading of past prices. A measure-rule
 target is the book's rule of thumb applied to a pattern's height, not a forecast. A
 detected pattern is not a recommendation to buy or sell anything.
+
+## Claude Code skills (.claude/skills)
+
+`market-news-analyst`, `market-breadth-analyzer`, `sector-analyst` and `market-environment-analysis`
+come from https://github.com/tradermonty/claude-trading-skills under the MIT License
+(copyright TraderMonty); the license text is in `.claude/skills/LICENSE-tradermonty.txt`.
