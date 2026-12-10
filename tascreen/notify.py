@@ -303,6 +303,12 @@ def save_credentials(token: str, chat_id: int) -> Path:
     return path
 
 
+def alert_message(what: str, run_url: str = "") -> str:
+    """One failure note: what broke, and where to look."""
+    link = f"\n{run_url}" if run_url else ""
+    return f"⚠️ תקלה: {what.strip() or 'ריצה'} לא עובד כרגע ב-GitHub. צריך לבדוק.{link}"
+
+
 def run_message(summary: dict[str, Any], status: str, run_url: str = "") -> str | None:
     """The owner's message about one GitHub run (None when there is nothing to say)."""
     session = summary.get("session")

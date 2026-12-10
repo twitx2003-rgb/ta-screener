@@ -368,6 +368,49 @@ def topic_gate(picks: list[tuple["Post", dict]], sent_recent: list[dict],
     return sorted(kept, key=lambda pk: order[id(pk[1])]), held
 
 
+# One company is not the whole market (owner, 2026-12-09: "too much on one company, Nvidia;
+# I gave you many accounts for a wider sample"): a busy name gets many topics (its results,
+# China, a deal, its chips), and each passed the topic gate. Now a company's stories are
+# limited too: COMPANY_DAILY_MAX a day, COMPANY_GAP_S apart, one a round; a 5 always passes.
+# The company is the first ticker of the headline, else of the summary.
+COMPANY_GAP_S = 3 * 3600
+COMPANY_DAILY_MAX = 2
+
+
+def main_company(pick_: dict) -> str:
+    """The story's company: the first ticker in the headline, else in the summary ('' if none)."""
+    for field in ("headline_he", "summary_he"):
+        for t in TICKER.findall(str(pick_.get(field, ""))):
+            if t not in NOT_COMPANIES:
+                return t
+    return ""
+
+
+def company_gate(picks: list[tuple["Post", dict]], sent_recent: list[dict],
+                 stamp: int) -> tuple[list[tuple["Post", dict]], int]:
+    """(the picks whose company may go out now, in their order; how many wait). A pick rated
+    5 always passes; inside one round a company goes out once."""
+    last: dict[str, int] = {}
+    today: dict[str, int] = {}
+    for r in sent_recent:
+        c = main_company(r)
+        if c and stamp - int(r.get("at", 0)) <= 24 * 3600:
+            last[c] = max(last.get(c, 0), int(r["at"]))
+            today[c] = today.get(c, 0) + 1
+    kept, held = [], 0
+    for post, pick_ in sorted(picks, key=lambda pk: -pk[1]["importance"]):
+        c = main_company(pick_)
+        if c and pick_["importance"] < URGENT and (
+                stamp - last.get(c, 0) < COMPANY_GAP_S or today.get(c, 0) >= COMPANY_DAILY_MAX):
+            held += 1
+            continue
+        if c:
+            last[c], today[c] = stamp, today.get(c, 0) + 1
+        kept.append((post, pick_))
+    order = {id(pk[1]): n for n, pk in enumerate(picks)}
+    return sorted(kept, key=lambda pk: order[id(pk[1])]), held
+
+
 def is_night(now: datetime, start: str, end: str, tz: str = "Asia/Jerusalem") -> bool:
     """Between `start` and `end` ("22:00", "07:00") in Israel (owner, 2026-11-14: fewer
     messages at night)."""
@@ -1004,6 +1047,7 @@ def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], 
             every = picks                    # all for the digest; only the important may be sent
             picks = [pk for pk in every if pk[1]["importance"] >= threshold]
             picks, summary["same_topic_held"] = topic_gate(picks, sent_recent, stamp)
+            picks, summary["same_company_held"] = company_gate(picks, sent_recent, stamp)
             picks, budget, summary["held_back"] = ration(picks, budget, stamp, day, max_per_round=round_max,
                                                          daily_max=daily_max)
             chosen = {p.id for p, _ in picks}
@@ -1053,6 +1097,7 @@ def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], 
             summary["photos"] = deliver(picks, send, send_photo, picture=picture, send_png=send_png,
                                         send_album=send_album)
             sent_recent += [{"at": stamp, "author": p.author, "summary_he": k["summary_he"],
+                             "headline_he": k.get("headline_he", ""),
                              "topic": k.get("topic", "")} for p, k in picks]
         summary["sent"] = len(picks)
     elif pending and model["calls"] >= cap_now:

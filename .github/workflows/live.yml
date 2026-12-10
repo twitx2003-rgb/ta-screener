@@ -94,3 +94,12 @@ jobs:
         run: |
           if [ ! -d state/.git ]; then echo "no state checkout: nothing to save"; exit 0; fi
           bash .github/state.sh save-alerts
+
+      # owner, 2026-12-09: a broken bot must not go silent - the group hears about it
+      - name: Tell the group this run broke
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+        run: python run.py --ci-alert "המעקב בזמן המסחר" 2> /dev/null || true

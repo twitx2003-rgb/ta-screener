@@ -101,6 +101,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ci-notify", metavar="STATUS",
                         help="GitHub Actions: send the owner a Telegram summary of this run "
                              "(STATUS = the job's status)")
+    parser.add_argument("--ci-alert", metavar="WHAT",
+                        help="GitHub Actions: tell the group that WHAT (a Hebrew name, e.g. the X "
+                             "news) broke, with the run's link")
     parser.add_argument("--analyze", metavar="SYMBOL",
                         help="Technical analysis of one stock (NVDA or NASDAQ:NVDA) from its stored "
                              "bars: the facts, a chart, a Pine Script and a Hebrew text written by "
@@ -130,6 +133,10 @@ def build_parser() -> argparse.ArgumentParser:
                              "recorded); run.yml input research_dry, or a normal terminal")
     parser.add_argument("--digest", action="store_true",
                         help="The morning digest (10:00 Israel time) if it is due; the X news loop runs it")
+    parser.add_argument("--earnings-week", action="store_true",
+                        help="The week's earnings calendar on Sunday morning if due; the X news loop runs it")
+    parser.add_argument("--earnings-week-now", action="store_true",
+                        help="Send the coming week's earnings calendar now (normal terminal or a dispatch)")
     parser.add_argument("--digest-now", action="store_true",
                         help="The morning digest now, due or not (a trial; it still counts as today's)")
     parser.add_argument("--digest-trial", action="store_true",
@@ -1015,6 +1022,27 @@ def _saved_moves(settings, day) -> dict:
     except ValueError:
         return {}
     return {k: float(v) for k, v in moves.items() if isinstance(v, (int, float))} if isinstance(moves, dict) else {}
+
+
+def earnings_week(settings, force: bool = False) -> int:
+    """The week's earnings calendar to the group (tascreen/earnings_week.py) when due, or now."""
+    from datetime import datetime, timezone
+
+    from tascreen import earnings_week as ew
+    from tascreen.notify import from_environment
+
+    bot = from_environment()
+    if bot is None:
+        print("earnings-week: telegram not configured")
+        return 0
+    try:
+        out = ew.run(now=datetime.now(timezone.utc), record_path=settings.data_dir / "xnews" / "earnings_week.json",
+                     send=lambda text: bot.send(text, html=True), force=force)
+    except Exception as exc:  # noqa: BLE001 - this log is public: the class name only
+        print(f"earnings-week: failed ({type(exc).__name__})")
+        return 1
+    print("earnings-week: " + ", ".join(f"{k}={v}" for k, v in out.items()))
+    return 0
 
 
 def digest(settings, force: bool = False, trial: bool = False) -> int:
@@ -1918,6 +1946,30 @@ def telegram_webhook(settings, url: str) -> int:
     return 0
 
 
+def ci_alert(what: str) -> int:
+    """A failure note to the group (owner, 2026-12-09: "when a bot fails, I get a message").
+    The owner's private chat blocks the bot since 2026-10-28, so the group is the only place
+    a failure is seen. Never raises: a broken alert must not hide the run's own exit code."""
+    import os
+
+    from tascreen.notify import alert_message, from_environment
+
+    bot = from_environment()
+    if bot is None:
+        print("telegram: not configured")
+        return 0
+    run_url = ""
+    if os.environ.get("GITHUB_RUN_ID"):
+        run_url = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
+                   f"{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
+    try:
+        bot.send(alert_message(what, run_url))
+        print("telegram: alert sent")
+    except ScreenerError as exc:
+        print(f"telegram: {type(exc).__name__}")
+    return 0
+
+
 def ci_notify(settings, status: str) -> int:
     import os
 
@@ -2305,6 +2357,7 @@ def main(argv: list[str] | None = None) -> int:
         (args.export_webhook, lambda: export_webhook(args.export_webhook)),
         (args.setup_telegram, lambda: setup_telegram(settings)),
         (args.ci_notify, lambda: ci_notify(settings, args.ci_notify)),
+        (args.ci_alert, lambda: ci_alert(args.ci_alert)),
         (args.analyze, lambda: analyze(settings, args.analyze, args.out, with_llm=not args.no_llm,
                                        to_telegram=args.telegram)),
         (args.ci_premarket, lambda: ci_premarket(settings)),
@@ -2312,6 +2365,8 @@ def main(argv: list[str] | None = None) -> int:
         (args.ensure_nightly, lambda: ensure_nightly(settings)),
         (args.digest, lambda: digest(settings)),
         (args.digest_now, lambda: digest(settings, force=True)),
+        (args.earnings_week, lambda: earnings_week(settings)),
+        (args.earnings_week_now, lambda: earnings_week(settings, force=True)),
         (args.digest_trial, lambda: digest(settings, trial=True)),
         (args.research_dry, lambda: research_dry(settings)),
         (args.ci_analyze, lambda: ci_analyze(settings, args.ci_analyze, args.archive, args.daily_limit,

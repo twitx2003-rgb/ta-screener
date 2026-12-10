@@ -855,6 +855,35 @@ def test_one_running_story_waits_between_its_messages():
     assert xnews.topic_gate([pk(posts[0], 4, "oil-iran")], full, stamp) == ([], 1)
 
 
+def test_one_company_does_not_fill_the_feed():
+    posts = [xnews.to_post(row(str(i))) for i in range(6)]
+    stamp = 1_800_000_000
+
+    def pk(post, importance, headline, summary="x"):
+        return (post, {"importance": importance, "headline_he": headline, "summary_he": summary,
+                       "topic": "", "sources": []})
+
+    # different topics, same company: the 5 goes first and the company's other stories wait;
+    # other companies and stories without a company (CPI is not one) pass
+    kept, held = xnews.company_gate([pk(posts[0], 4, "ZQX חתמה על עסקה"), pk(posts[1], 4, "ZQX בסין"),
+                                     pk(posts[2], 5, "ZQX קורסת"), pk(posts[3], 4, "WVB מזנקת"),
+                                     pk(posts[4], 3, "הריבית לא זזה"), pk(posts[5], 4, "CPI גבוה")],
+                                    [], stamp)
+    assert [p.id for p, _ in kept] == ["2", "3", "4", "5"] and held == 2
+    # without a 5, one story a company a round
+    kept, held = xnews.company_gate([pk(posts[0], 4, "ZQX חתמה על עסקה"), pk(posts[1], 4, "ZQX בסין")], [], stamp)
+    assert [p.id for p, _ in kept] == ["0"] and held == 1
+    # too soon after the last ZQX story (old records have no headline: the summary is read)
+    recent = [{"at": stamp - 3600, "summary_he": "סיכום על ZQX"}]
+    assert xnews.company_gate([pk(posts[0], 4, "ZQX שוב")], recent, stamp) == ([], 1)
+    # spaced out, but already COMPANY_DAILY_MAX today
+    day = [{"at": stamp - h * 4 * 3600, "headline_he": "ZQX"} for h in (1, 2)]
+    assert xnews.company_gate([pk(posts[0], 4, "ZQX שוב")], day, stamp) == ([], 1)
+    # yesterday's stories do not count
+    old = [{"at": stamp - 30 * 3600, "headline_he": "ZQX"} for _ in range(3)]
+    assert len(xnews.company_gate([pk(posts[0], 4, "ZQX שוב")], old, stamp)[0]) == 1
+
+
 def test_a_bold_headline_over_the_news_line(tmp_path):
     sent = []
     run(tmp_path, FakeReader({"tweets": [row("411")], "has_next_page": False}),

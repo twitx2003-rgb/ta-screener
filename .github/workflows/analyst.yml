@@ -90,3 +90,12 @@ jobs:
       - name: Keep the analysis
         if: always()
         run: bash .github/analyst.sh keep
+
+      # owner, 2026-12-09: a broken bot must not go silent - the group hears about it
+      - name: Tell the group this run broke
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+        run: python run.py --ci-alert "ניתוח מניה" 2> /dev/null || true

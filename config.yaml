@@ -200,6 +200,8 @@ xnews:
   # stories rated night_min_importance go out, at most night_max_per_round a round; the
   # rest wait for the morning digest. One running story waits 4 hours between messages
   # and goes out at most 3 times a day unless rated 5 (xnews.TOPIC_GAP_S / TOPIC_DAILY_MAX).
+  # One company (owner, 2026-12-09: "too much Nvidia") likewise: at most 2 stories a day, 3 hours
+  # apart, one a round, whatever their topics (xnews.COMPANY_GAP_S / COMPANY_DAILY_MAX).
   night_start: "22:00"
   night_end: "07:00"
   night_min_importance: 5

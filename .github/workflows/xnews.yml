@@ -99,6 +99,7 @@ jobs:
             exit $code
           fi
           end=$(( $(date +%s) + 330 * 60 ))
+          fails=0
           while :; do
             hour=$((10#$(date -u +%H)))
             if [ -n "$X_API_KEY" ] && [ "$hour" -ge 4 ]; then    # 07:00-03:00 Israel time
@@ -107,6 +108,14 @@ jobs:
               # xnews branch (data/xnews/errors.log)
               python -u run.py --xnews > "$RUNNER_TEMP/xnews.log" 2>&1 || true
               line=$(grep -h '^xnews: ' "$RUNNER_TEMP/xnews.log" | tail -n 1)
+              # a pass that could not read X counts as failed too: 2026-12-09/10 the reader's balance
+              # ran out, every pass said "read_error=ProviderError status=ok", and no news went out
+              if [ -n "$line" ] && [ "${line#*read_error=}" = "$line" ]; then fails=0; else fails=$((fails + 1)); fi
+              # three failed passes in a row (about 30 minutes without news): tell the group once
+              # (owner, 2026-12-09: a broken bot must not go silent)
+              if [ "$fails" -eq 3 ]; then
+                python -u run.py --ci-alert "חדשות הטוויטר (אם נגמרה היתרה לקריאת הציוצים: https://twitterapi.io/dashboard)" 2> /dev/null || true
+              fi
               if [ -z "$line" ]; then
                 err=$(grep -oE '[A-Z][A-Za-z]*(Error|Exception|Failed|Limited|Exhausted)' "$RUNNER_TEMP/xnews.log" | tail -n 1)
                 line="xnews: no status line (${err:-an error})"
@@ -124,6 +133,15 @@ jobs:
             if python -u run.py --digest 2> "$RUNNER_TEMP/digest.log" | grep -h '^digest: ' | grep -v 'not due'; then
               bash .github/xnews.sh keep > /dev/null || echo "xnews state: could not keep"
             fi
+            # the week's earnings calendar, Sunday 09:00-15:00 Israel time (tascreen/earnings_week.py);
+            # a failure tells the group (owner, 2026-12-09)
+            ew=$(python -u run.py --earnings-week 2> /dev/null | grep -h '^earnings-week: ' || true)
+            case "$ew" in
+              *"status=sent"*) echo "$ew"; bash .github/xnews.sh keep > /dev/null || echo "xnews state: could not keep" ;;
+              *"status=error"*) echo "$ew"; bash .github/xnews.sh keep > /dev/null || true
+                python -u run.py --ci-alert "לוח הדוחות השבועי" 2> /dev/null || true ;;
+              *retrying*) bash .github/xnews.sh keep > /dev/null || true ;;
+            esac
             step=600
             if [ "$(date -u +%u)" -ge 6 ]; then step=1200; fi
             if [ $(( $(date +%s) + step )) -ge "$end" ]; then break; fi
@@ -134,3 +152,12 @@ jobs:
       - name: Keep what was seen
         if: always() && inputs.check_vision != true && inputs.digest_trial != true
         run: bash .github/xnews.sh keep
+
+      # owner, 2026-12-09: a broken bot must not go silent - the group hears about it
+      - name: Tell the group this run broke
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+        run: python run.py --ci-alert "חדשות הטוויטר" 2> /dev/null || true

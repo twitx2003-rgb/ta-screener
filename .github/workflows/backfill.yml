@@ -92,3 +92,12 @@ jobs:
               bot.send(f"📚 היסטוריית הפריצות נבנתה מחדש לפי כללי התבניות המעודכנים: "
                        f"{r['ledger_rows']:,} פריצות. לוח התוצאות באתר יתעדכן בדקות הקרובות.")
           EOF
+
+      # owner, 2026-12-09: a broken bot must not go silent - the group hears about it
+      - name: Tell the group this run broke
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+        run: python run.py --ci-alert "בניית היסטוריית הפריצות" 2> /dev/null || true

@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from tascreen.errors import ProviderError
-from tascreen.notify import Telegram, redact, run_message
+from tascreen.notify import Telegram, alert_message, redact, run_message
 
 TOKEN = "123456789:AAH-fake-token-for-tests-only_xyz"
 
@@ -96,3 +96,9 @@ def test_a_message_over_telegrams_limit_goes_as_several():
     assert split_message("short") == ["short"]
     long_line = "x" * 2500
     assert [len(p) for p in split_message(long_line, limit=1000)] == [1000, 1000, 500]
+
+
+def test_alert_message_names_what_broke_and_links_the_run():
+    text = alert_message("חדשות הטוויטר", "https://github.com/x/actions/runs/1")
+    assert text.startswith("⚠️") and "חדשות הטוויטר" in text and text.endswith("runs/1")
+    assert "ריצה" in alert_message("  ")
