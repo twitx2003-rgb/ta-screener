@@ -133,6 +133,12 @@ def explain(llm, *, moment: str, indexes: dict[str, dict], movers: list[dict],
     user = json.dumps(facts, ensure_ascii=False, indent=1)
     answer, _ = llm.complete(system=agent_prompt("market-explainer"), user=user, schema=schema())
     text = re.sub(r"\s+", " ", str(answer.get("explanation_he", ""))).strip()
+    return checked(text, user)
+
+
+def checked(text: str, user: str) -> str | None:
+    """`text` cut to EXPLANATION_MAX, or None when it is empty, has advice or forecast
+    wording, or a number that is not in the model's input `user` (tascreen/ask.py too)."""
     if not text or banned(text):
         return None
     allowed = _numbers(user) + INDEX_NAME_NUMBERS

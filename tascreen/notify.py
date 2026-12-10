@@ -184,13 +184,18 @@ class Telegram:
             raise ProviderError("Telegram: no chat to send to")
         return self.chat_id
 
-    def send(self, text: str, *, html: bool = False) -> None:
+    def send(self, text: str, *, html: bool = False, reply_to: int | None = None) -> None:
         """A message; one over Telegram's limit goes as several, cut between lines (2026-11-20:
-        the setups list's changes were "message is too long", and the nightly run died on it)."""
+        the setups list's changes were "message is too long", and the nightly run died on it).
+        With `reply_to`, the first part answers that message (sent anyway if it was deleted)."""
         for part in split_message(rtl(text)):
             params = {"chat_id": self._chat(), "text": part, "disable_web_page_preview": "true"}
             if html:
                 params["parse_mode"] = "HTML"
+            if reply_to is not None:
+                params["reply_parameters"] = json.dumps({"message_id": reply_to,
+                                                         "allow_sending_without_reply": True})
+                reply_to = None
             self.call("sendMessage", **params)
 
     def send_photo(self, content: bytes, caption: str = "", filename: str = "chart.png", *,

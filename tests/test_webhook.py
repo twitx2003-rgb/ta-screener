@@ -55,6 +55,14 @@ async function run(name, req) { calls = []; return {name, outcome: await fn.hand
                                     body: update("\u200E/start@ta_screener_alert_bot\u200E", -555, 7)}));
   out.push(await run("a bot in the group", {method: "POST", headers: good,
     body: {message: {chat: {id: -555}, from: {id: 9, is_bot: true}, text: "$NVDA"}}}));
+  out.push(await run("market question", {method: "POST", headers: good,
+                                         body: update("‏למה השוק יורד?", -555, 7)}));
+  out.push(await run("stock question", {method: "POST", headers: good, body: update("why is NVDA down ?!", -555, 7)}));
+  out.push(await run("asked by name", {method: "POST", headers: good,
+                                       body: update("@ta_screener_alert_bot מה קורה היום?", -555, 7)}));
+  out.push(await run("members ask each other", {method: "POST", headers: good, body: update("מה נשמע?", -555, 7)}));
+  out.push(await run("market talk", {method: "POST", headers: good, body: update("השוק יורד היום", -555, 7)}));
+  out.push(await run("owner asks", {method: "POST", headers: good, body: update("מה קורה עם הנפט?")}));
   out.push(await run("get", {method: "GET", headers: good, body: update("NVDA")}));
   out.push(await run("not a symbol", {method: "POST", headers: good, body: update("rm -rf /")}));
   out.push(await run("symbol", {method: "POST", headers: good, body: update(" $nvda ")}));
@@ -129,6 +137,18 @@ def test_the_webhook_answers_only_the_owner_and_only_symbols(tmp_path):
     refused = by["refused"]["calls"][1]["body"]["text"]
     assert "סליחה" in refused and "GitHub" not in refused and "401" not in refused
     assert by["thrown"]["status"] == 200                         # Telegram never retries
+    # a market question (owner, 2026-12-10): ask.yml answers it as a reply
+    for name, chat, question in (("market question", "-555", "למה השוק יורד?"),
+                                 ("stock question", "-555", "why is NVDA down ?!"),
+                                 ("asked by name", "-555", "@ta_screener_alert_bot מה קורה היום?"),
+                                 ("owner asks", "42", "מה קורה עם הנפט?")):
+        asked, seen = by[name]["calls"]
+        assert by[name]["outcome"] == "asked", name
+        assert asked["url"].endswith("/actions/workflows/ask.yml/dispatches"), name
+        assert asked["body"] == {"ref": "main", "inputs": {"question": question, "chat": chat, "message": "5"}}, name
+        assert seen["url"].endswith("/setMessageReaction") and seen["body"]["chat_id"] == chat, name
+    for name in ("members ask each other", "market talk"):
+        assert by[name]["outcome"] == "group conversation" and not by[name]["calls"], name
 
 
 def test_the_bot_is_pointed_at_the_webhook_with_the_derived_secret():

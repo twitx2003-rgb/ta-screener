@@ -141,6 +141,13 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
     the close succeeded (18:30-07:00 New York, at most 3 failures; 2026-10-07) (`tascreen/xnews.py`;
     own group `xnews`, seen ids on the state repo's `xnews` branch);
   - `analyst.yml`: one analysis on request (the Telegram bot dispatches it);
+  - `ask.yml`: a market question asked in Telegram (owner, 2026-12-10): the webhook starts it
+    for a group message ending in "?" that names the market or a move ("למה השוק יורד?"),
+    or any question in the owner's private chat; `tascreen/ask.py` answers as a reply from
+    the watch's last index snapshot (`data/market/latest.json` on the state repo, pushed by
+    the pre-market reports and every 15 min of the session) and the X news desk's last hours.
+    No TradingView call (a second sign-in beside the watch could break its token); 10 a day;
+    the question is never printed;
   - the evening report is the research team's (`tascreen/research.py`, `--research-dry` to try;
     weekly review on Saturday runs); if it fails, the regular report goes with a note;
   - `backfill.yml`: Saturdays 08:00 UTC, when the pattern rules changed;

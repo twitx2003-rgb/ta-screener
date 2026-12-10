@@ -154,6 +154,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ci-analyze", metavar="SYMBOL",
                         help="GitHub Actions (analyst.yml): one requested analysis sent to Telegram, "
                              "kept under --archive, within --daily-limit")
+    parser.add_argument("--ci-ask", metavar="QUESTION",
+                        help="GitHub Actions (ask.yml): a market question asked in Telegram, answered "
+                             "as a reply (--reply-to, --reply-message), within --daily-limit")
+    parser.add_argument("--reply-message", metavar="ID", default="",
+                        help="With --ci-ask: the question's message, answered as a reply")
     parser.add_argument("--archive", metavar="DIR", default="analyses",
                         help="With --ci-analyze: the analyses kept so far (one folder per UTC day)")
     parser.add_argument("--daily-limit", type=int, default=10,
@@ -1656,6 +1661,7 @@ def _session_move(settings, client, bot, store, day, sent, history, summary) -> 
         log.warning("index funds not fetched: %s", type(exc).__name__)
         return
     now = datetime.now(timezone.utc)
+    _keep_snapshot(store, now, "session", indexes, [])
     done = sent.setdefault("explain", [])
     reason = explain.move_due(now, indexes, history, done, day_pct=cfg.day_move_pct,
                               hour_pct=cfg.hour_move_pct, max_per_day=cfg.max_per_day,
@@ -1670,6 +1676,27 @@ def _session_move(settings, client, bot, store, day, sent, history, summary) -> 
                  "moves": explain.moves(indexes, premarket=False)})
     alerts.write_sent(store, day, sent)
     summary["explained_moves"] = summary.get("explained_moves", 0) + 1
+
+
+_snapshot_pushed: list = [None]          # when the watch last pushed its snapshot (UTC)
+
+
+def _keep_snapshot(store, now, moment: str, indexes: dict, movers: list, *, push_now: bool = False) -> None:
+    """What the watch saw, for a question asked in Telegram (tascreen/ask.py): saved on every
+    pass, pushed to the state repository at most every 15 minutes (or at once). Never raises."""
+    from tascreen import ask
+    from tascreen.tv.mcp_client import push_token_file
+
+    if not indexes:
+        return
+    try:
+        path = store.root / "market" / ask.SNAPSHOT_FILE
+        ask.save_snapshot(path, ask.snapshot(now, moment, indexes, movers))
+        if push_now or ask.due_push(_snapshot_pushed[0], now):
+            push_token_file(path, "market snapshot")
+            _snapshot_pushed[0] = now
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.warning("market snapshot not kept: %s", type(exc).__name__)
 
 
 PREMARKET_LEAD_MINUTES = 135      # live.yml starts at 07:25 New York; the open is 09:30
@@ -1854,6 +1881,7 @@ def ci_premarket(settings) -> int:
         return movers, indexes
 
     movers, indexes = make_tradingview(settings).with_session(fetch)
+    _keep_snapshot(store, now, "pre-market", indexes, movers["up"] + movers["down"], push_now=True)
     crossings = []
     view = ScanRepository(store, load_rules()).current()
     if view is not None and movers["up"]:
@@ -2086,6 +2114,42 @@ def ci_analyze(settings, text: str, archive: str, daily_limit: int, reply_to: st
         print(f"analysis: failed ({type(exc).__name__})")
         return 1
     print(f"analysis: {status}")
+    return 0
+
+
+def ci_ask(settings, question: str, daily_limit: int, reply_to: str = "", message_id: str = "") -> int:
+    """GitHub Actions (ask.yml): a market question asked in Telegram, answered as a reply in
+    the chat it was asked in (tascreen/ask.py). The log is public: one status line, and
+    never the question."""
+    import os
+    from datetime import datetime, timezone
+
+    from tascreen import ask, explain, github, notify
+    from tascreen.llm import ClaudeCodeLLM
+
+    bot = notify.from_environment()
+    if bot is None:
+        print("ask: telegram is not configured")
+        return 1
+    known = {(os.environ.get(name) or "").strip() for name in ("TELEGRAM_CHAT_ID", "TELEGRAM_GROUP_ID")} - {""}
+    if reply_to.strip() in known:
+        bot.chat_id = reply_to.strip()
+    reply = int(message_id) if message_id.strip().isdigit() else None
+    cfg, now = settings.explain, datetime.now(timezone.utc)
+    try:
+        status = ask.handle(
+            question, now=now, market_tz=settings.market.timezone,
+            send=lambda text: bot.send(text, reply_to=reply),
+            make_llm=lambda: ClaudeCodeLLM(model=cfg.model, effort=cfg.effort, timeout_s=cfg.timeout_s),
+            snap=ask.read_snapshot(), news=explain.recent_news(now, hours=cfg.news_hours),
+            asked_today=ask.runs_today(now, lambda wf, since: github.runs_since(
+                wf, since, token=os.environ.get("GITHUB_TOKEN"))),
+            daily_limit=daily_limit)
+    except Exception as exc:
+        log.exception("the market question failed")
+        print(f"ask: failed ({type(exc).__name__})")
+        return 1
+    print(f"ask: {status}")
     return 0
 
 
@@ -2371,6 +2435,8 @@ def main(argv: list[str] | None = None) -> int:
         (args.research_dry, lambda: research_dry(settings)),
         (args.ci_analyze, lambda: ci_analyze(settings, args.ci_analyze, args.archive, args.daily_limit,
                                              args.reply_to, args.quiet_unknown)),
+        (args.ci_ask, lambda: ci_ask(settings, args.ci_ask, args.daily_limit, args.reply_to,
+                                     args.reply_message)),
         (args.ci_live, lambda: ci_live(settings, args.max_minutes or 345)),
         (args.telegram_webhook, lambda: telegram_webhook(settings, args.telegram_webhook)),
         (args.analyze_eval is not None, lambda: analyze_eval(settings, args.analyze_eval or None, args.until)),

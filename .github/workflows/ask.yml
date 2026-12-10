@@ -1,0 +1,85 @@
+# A market question asked in Telegram (owner, 2026-12-10: "I asked in the group why the
+# market is falling and got no answer"). The bot's webhook starts it for a question about
+# the market in the group ("למה השוק יורד?"), or any question of the owner's in the private
+# chat; tascreen/ask.py answers as a reply, from the live watch's last snapshot of the index
+# funds and the X news desk's last hours. No TradingView call and no state checkout, so it
+# runs beside the live watch (no "state" group). This repository and its log are public:
+# the question is never printed, only one status line.
+name: ask
+
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: "The question, as asked"
+        required: true
+      chat:
+        description: "Where to answer (the bot passes the chat it was asked in); empty: the group"
+        required: false
+        default: ""
+      message:
+        description: "The question's message id, answered as a reply"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read            # the day's earlier questions, for the daily limit
+
+concurrency:
+  group: ask
+  cancel-in-progress: false
+
+jobs:
+  answer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DAILY_LIMIT: "10"            # the questions share the Claude subscription with the X news
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install -q -r requirements.txt & pip=$!
+          curl -fsSL https://claude.ai/install.sh 2> /dev/null | bash > /dev/null 2>&1 & claude=$!
+          wait $pip
+          wait $claude
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Answer in Telegram
+        env:
+          QUESTION: ${{ inputs.question }}
+          REPLY_TO: ${{ inputs.chat }}
+          MESSAGE_ID: ${{ inputs.message }}
+          GITHUB_TOKEN: ${{ github.token }}
+          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+        run: |
+          set +e
+          mkdir -p logs
+          python -u run.py --ci-ask="$QUESTION" --reply-to "$REPLY_TO" --reply-message "$MESSAGE_ID" \
+              --daily-limit "$DAILY_LIMIT" > logs/ask.log 2>&1
+          code=$?
+          line=$(grep -h '^ask: ' logs/ask.log | tail -n 1)
+          echo "${line:-ask: no status line}"
+          exit $code
+
+      # owner, 2026-12-09: a broken bot must not go silent - the group hears about it
+      - name: Tell the group this run broke
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+        run: python run.py --ci-alert "שאלה על השוק" 2> /dev/null || true

@@ -15,10 +15,22 @@
 const crypto = require("crypto");
 
 const SYMBOL = /^\$?(?:[A-Za-z]{2,8}:)?[A-Za-z][A-Za-z0-9.\-]{0,9}$/;
-const WORKFLOW = "https://api.github.com/repos/twitx2003-rgb/ta-screener/actions/workflows/analyst.yml/dispatches";
-const HELP = "שלחו סימול של מניה, למשל NVDA, ותקבלו ניתוח טכני: גרף והסבר קצר. לא ייעוץ השקעות.";
+const WORKFLOWS = "https://api.github.com/repos/twitx2003-rgb/ta-screener/actions/workflows/";
+const HELP = "שלחו סימול של מניה, למשל NVDA, ותקבלו ניתוח טכני: גרף והסבר קצר. " +
+  "אפשר גם לשאול על השוק, למשל: למה השוק יורד? לא ייעוץ השקעות.";
 const GROUP_HELP = "כדי לקבל ניתוח טכני של מניה, כתבו רק את הסימול, למשל NVDA. " +
-  "התשובה מגיעה לקבוצה תוך דקה. לא ייעוץ השקעות.";
+  "אפשר גם לשאול על השוק עם סימן שאלה, למשל: למה השוק יורד? " +
+  "התשובה מגיעה לקבוצה תוך דקה-שתיים. לא ייעוץ השקעות.";
+// A market question (owner, 2026-12-10: "I asked in the group why the market is falling and
+// got no answer"): a message that ends with a question mark (an Arabic one too: some
+// keyboards) and, in the group, names the market or a move ("למה השוק יורד?", "why is the
+// Nasdaq down?"), or asks the bot by name. It starts ask.yml (tascreen/ask.py), which
+// answers as a reply. The owner's private chat: any question.
+const QUESTION = /[?؟][\s"'.!]*$/;
+const QUESTION_MAX = 300;
+const MARKET = new RegExp("שוק|בורס|מדד|נאסד|נסדק|אס אנד פי|דאו ג|וול סטריט|מניות|מניה|ראסל|ריבית|הפד|" +
+  "יורד|יורדת|יורדים|יורדות|עולה|עולים|עולות|נופל|נופלת|צונח|קורס|מזנק|זינוק|ירידה|ירידות|עליות|עלייה|" +
+  "\\b(?:market|stocks?|nasdaq|s&p|spy|qqq|dow|fed|down|up|falling|rising|dump|rally)\\b", "i");
 const COMMAND = /^\/(start|help)(@\w+)?$/i;
 // a ticker written alone in the group, in any case (a phone makes "nvda" "Nvda"): at most
 // five letters, and a class letter or an exchange ("NVDA", "brk.b", "NASDAQ:NVDA")
@@ -98,6 +110,10 @@ async function handle(req, env) {
     const mention = text.match(/^@\w+bot\s+(\S+)$/i);
     if (mention) asked = mention[1];
     const request = Boolean(mention) || /^[$₪]\s*[A-Za-z]/.test(text) || /^@\w+bot\b/i.test(text);
+    if (isQuestion(text) && (MARKET.test(text) || /^@\w+bot\b/i.test(text))) {
+      return start(token, dispatch, chat, message.message_id, "ask.yml",
+                   {question: text.slice(0, QUESTION_MAX), chat, message: String(message.message_id || "")});
+    }
     if (COMMAND.test(text) || (request && !SYMBOL.test(asked))) {
       await say(token, chat, GROUP_HELP);
       return "group help";
@@ -109,11 +125,24 @@ async function handle(req, env) {
   } else if (chat !== owner || String(from.id) !== owner) {
     return "not the owner";
   } else if (!SYMBOL.test(asked)) {
+    if (isQuestion(text)) {
+      return start(token, dispatch, chat, message.message_id, "ask.yml",
+                   {question: text.slice(0, QUESTION_MAX), chat, message: String(message.message_id || "")});
+    }
     await say(token, owner, HELP);
     return "help";
   }
-  const symbol = asked.toUpperCase();
-  const started = await fetch(WORKFLOW, {
+  return start(token, dispatch, chat, message.message_id, "analyst.yml",
+               {symbol: asked.toUpperCase(), chat, quiet});
+}
+
+function isQuestion(text) {
+  return text.length >= 4 && text.length <= 2 * QUESTION_MAX && QUESTION.test(text);
+}
+
+// starts a workflow on GitHub and marks the request with 👀; "started" or "asked" for the log
+async function start(token, dispatch, chat, messageId, workflow, inputs) {
+  const started = await fetch(WORKFLOWS + workflow + "/dispatches", {
     method: "POST",
     headers: {
       "Authorization": `Bearer ${dispatch}`,
@@ -121,14 +150,15 @@ async function handle(req, env) {
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "ta-screener-bot",
     },
-    body: JSON.stringify({ref: "main", inputs: {symbol, chat, quiet}}),
+    body: JSON.stringify({ref: "main", inputs}),
   });
   if (started.status === 204) {
-    await react(token, chat, message.message_id);
-    return "started";
+    await react(token, chat, messageId);
+    return workflow === "ask.yml" ? "asked" : "started";
   }
   // members get a plain sorry; the status goes to the function's log (the returned outcome)
-  await say(token, chat, "סליחה, לא הצלחתי להפעיל את הניתוח כרגע. נסו שוב מאוחר יותר.");
+  const what = workflow === "ask.yml" ? "לענות על השאלה" : "להפעיל את הניתוח";
+  await say(token, chat, `סליחה, לא הצלחתי ${what} כרגע. נסו שוב מאוחר יותר.`);
   return `dispatch failed (GitHub ${started.status})`;
 }
 
