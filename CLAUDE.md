@@ -35,6 +35,18 @@ Prefer code that asks for or does things itself over telling the user to edit fi
     our own words, with a chapter or URL reference.
   - `data/`, `logs/` and `.env` are gitignored.
 
+## Cloud sessions (claude.ai/code, the phone)
+
+The owner often works from the phone, without the PC (2026-12-10). In such a session:
+- It is a Linux sandbox, not the owner's PC: the Windows paths, `.venv\Scripts\python.exe`
+  and the Python 3.12/3.14 notes above apply to the PC only. Use
+  `python -m pip install -r requirements.txt` and `python -m pytest -q` (run before every push).
+- No secrets, no TradingView token and no `data/`: never ask for them. Tests are offline; a
+  change that needs live data is tried by dispatching its workflow after the push.
+- Work on a branch and push it / open a pull request (or push to master when the owner says
+  so); a push to master deploys through the workflows.
+- Talk to the owner in short, plain Hebrew; he reads on a phone.
+
 ## Commands
 
 ```
