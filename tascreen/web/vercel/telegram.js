@@ -122,6 +122,10 @@ async function handle(req, env) {
       if (!BARE.test(text) || chatWord(text)) return "group conversation";
       quiet = "true";
     }
+  } else if (group) {
+    // owner, 2026-12-12: "no more messages in the private chat" - with a group set up the
+    // bot answers only there; the private chat gets nothing, not even the help text
+    return "private chat: off";
   } else if (chat !== owner || String(from.id) !== owner) {
     return "not the owner";
   } else if (!SYMBOL.test(asked)) {

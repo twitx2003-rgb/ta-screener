@@ -26,14 +26,16 @@ global.fetch = async (url, opts) => {
 };
 const update = (text, chat = 42, from = 42) => ({message: {message_id: 5, chat: {id: chat}, from: {id: from}, text}});
 const good = {"x-telegram-bot-api-secret-token": fn.webhookSecret(token)};
-async function run(name, req) { calls = []; return {name, outcome: await fn.handle(req, env), calls}; }
+const solo = {...env, TELEGRAM_GROUP_ID: ""};   // a bot without a group: the private chat
+async function run(name, req, e = env) { calls = []; return {name, outcome: await fn.handle(req, e), calls}; }
 (async () => {
   const out = [];
   out.push(await run("no secret", {method: "POST", headers: {}, body: update("NVDA")}));
   out.push(await run("wrong secret", {method: "POST",
     headers: {"x-telegram-bot-api-secret-token": "0".repeat(64)}, body: update("NVDA")}));
-  out.push(await run("stranger", {method: "POST", headers: good, body: update("NVDA", 7, 7)}));
-  out.push(await run("group", {method: "POST", headers: good, body: update("NVDA", -100, 42)}));
+  out.push(await run("stranger", {method: "POST", headers: good, body: update("NVDA", 7, 7)}, solo));
+  out.push(await run("private with a group", {method: "POST", headers: good, body: update("NVDA")}));
+  out.push(await run("group", {method: "POST", headers: good, body: update("NVDA", -100, 42)}, solo));
   out.push(await run("member asks", {method: "POST", headers: good, body: update(" $amd ", -555, 7)}));
   out.push(await run("members talk", {method: "POST", headers: good, body: update("OK", -555, 7)}));
   out.push(await run("a ticker alone", {method: "POST", headers: good, body: update("NVDA", -555, 7)}));
@@ -62,17 +64,17 @@ async function run(name, req) { calls = []; return {name, outcome: await fn.hand
                                        body: update("@ta_screener_alert_bot מה קורה היום?", -555, 7)}));
   out.push(await run("members ask each other", {method: "POST", headers: good, body: update("מה נשמע?", -555, 7)}));
   out.push(await run("market talk", {method: "POST", headers: good, body: update("השוק יורד היום", -555, 7)}));
-  out.push(await run("owner asks", {method: "POST", headers: good, body: update("מה קורה עם הנפט?")}));
+  out.push(await run("owner asks", {method: "POST", headers: good, body: update("מה קורה עם הנפט?")}, solo));
   out.push(await run("get", {method: "GET", headers: good, body: update("NVDA")}));
-  out.push(await run("not a symbol", {method: "POST", headers: good, body: update("rm -rf /")}));
-  out.push(await run("symbol", {method: "POST", headers: good, body: update(" $nvda ")}));
+  out.push(await run("not a symbol", {method: "POST", headers: good, body: update("rm -rf /")}, solo));
+  out.push(await run("symbol", {method: "POST", headers: good, body: update(" $nvda ")}, solo));
   calls = [];
   const padded = {TELEGRAM_BOT_TOKEN: token + "\n", TELEGRAM_CHAT_ID: " 42\n", GH_DISPATCH_TOKEN: "dispatch-key\n"};
   out.push({name: "padded keys", outcome: await fn.handle(
     {method: "POST", headers: good, body: update("NVDA")}, padded), calls});
   out.push({name: "status", full: fn.status(env), empty: fn.status({})});
   dispatchStatus = 401;
-  out.push(await run("refused", {method: "POST", headers: good, body: update("NASDAQ:NVDA")}));
+  out.push(await run("refused", {method: "POST", headers: good, body: update("NASDAQ:NVDA")}, solo));
   global.fetch = async () => { throw new Error("network down"); };
   process.env.TELEGRAM_BOT_TOKEN = token; process.env.TELEGRAM_CHAT_ID = owner;
   let status = null;
@@ -100,7 +102,7 @@ def test_the_webhook_answers_only_the_owner_and_only_symbols(tmp_path):
                           ("get", "not set up"), ("members talk", "group conversation"),
                           ("price talk", "group conversation"), ("a word in capitals", "group conversation"),
                           ("a word", "group conversation"), ("a long word", "group conversation"),
-                          ("Yes", "group conversation"),
+                          ("Yes", "group conversation"), ("private with a group", "private chat: off"),
                           ("a bot in the group", "group: a bot")):
         assert by[name]["outcome"] == outcome and not by[name]["calls"], name
     help_calls = by["not a symbol"]["calls"]

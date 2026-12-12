@@ -104,6 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ci-alert", metavar="WHAT",
                         help="GitHub Actions: tell the group that WHAT (a Hebrew name, e.g. the X "
                              "news) broke, with the run's link")
+    parser.add_argument("--deck-teaser", action="store_true",
+                        help="GitHub Actions: post the daily market deck's teaser (read back from "
+                             "its published site) to the group")
     parser.add_argument("--analyze", metavar="SYMBOL",
                         help="Technical analysis of one stock (NVDA or NASDAQ:NVDA) from its stored "
                              "bars: the facts, a chart, a Pine Script and a Hebrew text written by "
@@ -1974,6 +1977,25 @@ def telegram_webhook(settings, url: str) -> int:
     return 0
 
 
+def deck_teaser() -> int:
+    """The daily market deck's teaser to the group (owner, 2026-12-12). Started by deck.yml,
+    which the owner's PC dispatches after publishing the deck."""
+    from tascreen import deck_teaser as deck
+    from tascreen.notify import from_environment
+
+    bot = from_environment()
+    if bot is None:
+        print("deck-teaser: status=not_configured")
+        return 1
+    try:
+        bot.send(deck.teaser(deck.fetch()), html=True)
+    except Exception as exc:  # noqa: BLE001 - the log is public: the class name only
+        print(f"deck-teaser: status=error {type(exc).__name__}")
+        return 1
+    print("deck-teaser: status=sent")
+    return 0
+
+
 def ci_alert(what: str) -> int:
     """A failure note to the group (owner, 2026-12-09: "when a bot fails, I get a message").
     The owner's private chat blocks the bot since 2026-10-28, so the group is the only place
@@ -2422,6 +2444,7 @@ def main(argv: list[str] | None = None) -> int:
         (args.setup_telegram, lambda: setup_telegram(settings)),
         (args.ci_notify, lambda: ci_notify(settings, args.ci_notify)),
         (args.ci_alert, lambda: ci_alert(args.ci_alert)),
+        (args.deck_teaser, lambda: deck_teaser()),
         (args.analyze, lambda: analyze(settings, args.analyze, args.out, with_llm=not args.no_llm,
                                        to_telegram=args.telegram)),
         (args.ci_premarket, lambda: ci_premarket(settings)),

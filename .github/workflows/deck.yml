@@ -1,0 +1,60 @@
+# The daily market deck's teaser to the group (owner, 2026-12-12: "send it to the group; no
+# more messages in the private chat"). The deck is built on the owner's PC and published to
+# the telegram-market-bot GitHub Pages site; only this repository's secrets know the group,
+# so the PC dispatches this run after publishing. With "alert", it posts that failure note
+# instead (the PC's deck run broke). This repository and its log are public: one status line.
+name: deck
+
+on:
+  workflow_dispatch:
+    inputs:
+      alert:
+        description: "Empty: post the deck's teaser. Otherwise a short Hebrew name of what broke"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deck
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install
+        run: python -m pip install -q -r requirements.txt
+
+      - name: Post to the group
+        env:
+          ALERT: ${{ inputs.alert }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+        run: |
+          if [ -n "$ALERT" ]; then
+            python run.py --ci-alert "$ALERT" 2> /dev/null
+          else
+            python run.py --deck-teaser 2> /dev/null
+          fi
+
+      # owner, 2026-12-09: a broken bot must not go silent - the group hears about it
+      - name: Tell the group this run broke
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+        run: python run.py --ci-alert "המצגת היומית" 2> /dev/null || true
