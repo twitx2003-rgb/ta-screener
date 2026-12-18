@@ -91,9 +91,12 @@ class Post:
 
 # twitterapi.io limits how often an account with a small balance may call (2026-11-22..23: the
 # second search of a pass, right after the first, failed in most passes, and the whole pass was
-# lost): calls start this far apart, and a 429 is tried again after RETRY_429_S
+# lost): calls start this far apart, and a 429 is tried again after RETRY_429_S. Its short
+# outages too (2026-12-18: "HTTP 503" in four passes in a row, and the group got the failure
+# alert; a minute later the same search answered): a 5xx is tried again the same way.
 CALL_SPACING_S = 5.5
 RETRY_429_S = (6.0, 12.0)
+RETRY_CODES = {429, 500, 502, 503, 504}
 
 
 class XSource:
@@ -118,8 +121,8 @@ class XSource:
                 with urllib.request.urlopen(request, timeout=30) as response:
                     return json.loads(response.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
-                if exc.code == 429 and wait is not None:
-                    log.info("X reader %s: HTTP 429, again in %.0f s", path, wait)
+                if exc.code in RETRY_CODES and wait is not None:
+                    log.info("X reader %s: HTTP %s, again in %.0f s", path, exc.code, wait)
                     self._sleep(wait)
                     continue
                 raise ProviderError(self._redact(f"X reader {path}: HTTP {exc.code}")) from None

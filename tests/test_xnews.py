@@ -928,3 +928,13 @@ def test_the_reader_spaces_its_calls_and_tries_a_429_again(monkeypatch):
     assert source._http("/twitter/tweet/advanced_search", {"query": "q"}) == {"tweets": []}
     assert source._http("/twitter/tweet/advanced_search", {"query": "q2"}) == {"tweets": []}
     assert len(opened) == 3 and waits == [6.0, 0.0, 5.5]      # the retry, then the spacing before the next
+    # 2026-12-18: the service's short outage (503) is tried again too; a 404 is not
+    answers[:] = [urllib.error.HTTPError("u", 503, "Service Unavailable", {}, None),
+                  urllib.error.HTTPError("u", 502, "Bad Gateway", {}, None), b'{"tweets": []}']
+    assert source._http("/twitter/tweet/advanced_search", {"query": "q3"}) == {"tweets": []}
+    answers[:] = [urllib.error.HTTPError("u", 404, "Not Found", {}, None)]
+    with pytest.raises(ProviderError, match="HTTP 404"):
+        source._http("/twitter/tweet/advanced_search", {"query": "q4"})
+    answers[:] = [urllib.error.HTTPError("u", 503, "Service Unavailable", {}, None)] * 3
+    with pytest.raises(ProviderError, match="HTTP 503"):                   # three times: the pass fails
+        source._http("/twitter/tweet/advanced_search", {"query": "q5"})
