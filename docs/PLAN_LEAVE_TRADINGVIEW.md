@@ -1,11 +1,16 @@
 # Plan: replace TradingView as the bot's data source
 
-Status (2026-12-22): BUILT, waiting for the keys. The owner approved everything. The code is
-`tascreen/market/`; `prices.source` is "auto": TradingView still feeds the bot, every night is
-compared with our own source, and after 3 good nights with Alpaca the bot moves over by itself.
+Status (2026-12-22): BUILT, the four secrets are in, the nightly comparison is running. The owner
+approved everything. The code is `tascreen/market/`; `prices.source` is "auto": TradingView still
+feeds the bot, every night is compared with our own source, and after 3 good nights with Alpaca
+the bot moves over by itself.
 
-Still the owner's: `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`, `FINNHUB_API_KEY` and
-`TELEGRAM_OWNER_GROUP_ID` in the repo's Actions secrets. Then `prices.yml` checks them.
+`prices.yml` with the keys, 2026-12-22: Alpaca's free plan gives whole-market data (1005 stocks
+over 8 sessions: coverage 100%, 99.9% of the days equal, median volume ratio 1.0), pre-market
+prices with volume, minutes and headlines. That settles the open question below. Finnhub gives
+no dollar market cap for a company that reports in another currency (TSM), so a NEW foreign
+listing is not added by itself; the ones already in the saved universe stay. Still not read:
+Alpaca's terms about showing derived charts in a group.
 
 What changed from the plan below: the package is `tascreen/market/` (a client in the TradingView
 client's place, not a new interface), the check is `prices.yml`, and the lists are answered in
