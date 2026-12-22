@@ -177,6 +177,26 @@ def test_the_deck_is_started_once_a_day_from_its_hour(monkeypatch, capsys):
     assert len(started) == 1
 
 
+def test_the_deck_is_written_without_a_source_that_fails(monkeypatch, capsys, tmp_path):
+    """The posts and the reports only help: Claude searches the web itself."""
+    from tascreen import bsky, llm
+
+    def down(self, accounts, since):
+        raise ProviderError("every account failed")
+
+    claude = Llm(_answer())
+    monkeypatch.setattr(bsky.BlueskySource, "new_posts", down)
+    monkeypatch.setattr(llm, "ClaudeCodeLLM", lambda **k: claude)
+    monkeypatch.delenv("FINNHUB_API_KEY", raising=False)
+    out = tmp_path / "deck.json"
+    assert run.deck_write(run.load_settings(), str(out)) == 0
+    assert capsys.readouterr().out.strip() == "deck-write: status=ok, posts=failed, reports=0, events=3, searches=7"
+    assert json.loads(out.read_text(encoding="utf-8"))["takeaway"] and "(none)" in claude.asked["user"]
+    claude.answer = _answer(headline="")
+    assert run.deck_write(run.load_settings(), str(tmp_path / "no.json")) == 1 and not (tmp_path / "no.json").exists()
+    assert capsys.readouterr().out.strip() == "deck-write: status=error ProviderError"
+
+
 def test_only_the_deck_gets_web_tools():
     from tascreen.llm import ClaudeCodeLLM
 

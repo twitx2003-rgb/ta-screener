@@ -159,6 +159,14 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
     the question is never printed;
   - the evening report is the research team's (`tascreen/research.py`, `--research-dry` to try;
     its weekly review joins the week's summary); if it fails, the regular report goes with a note;
+  - `deck.yml`: the daily market deck (`tascreen/deck.py`, config.yaml `deck`), started by the
+    news loop at 11:50 Israel time (`--ensure-deck`, one more try after a failure). Until
+    2026-12-22 it ran on the owner's PC and went out on two days of eleven. Job `write`: Claude
+    with web search and fetch only, no right to write; job `publish`: the site (branch `gh-pages`,
+    https://twitx2003-rgb.github.io/ta-screener/, one page a day under archive/) and the group's
+    teaser once the site serves it. `trial`: publish and tell nobody. The page is public: its
+    numbers come from the open web, never from our price sources. The old address
+    (telegram-market-bot, a repository closed on 2026-12-22) leads to it;
   - `tests.yml`: the tests on every push (ruff.toml: only real mistakes); no secrets, no state;
   - `backfill.yml`: Saturdays 08:00 UTC, when the pattern rules changed;
   - `eval.yml`: an analyst evaluation round (outside the `state` group).

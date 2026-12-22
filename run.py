@@ -2514,23 +2514,24 @@ def deck_write(settings, out: str) -> int:
             return []
         return deck.reports_ahead(ew.day_rows(companies.Finnhub(key), found[1]), now.astimezone(deck.ISRAEL).date())
 
-    facts: dict[str, list[str]] = {}
+    facts: dict[str, list[str] | None] = {}
     for name, read in (("posts", lambda: deck.news_posts(BlueskySource(), now)), ("reports", reports)):
         try:
             facts[name] = read()
         except Exception as exc:  # noqa: BLE001 - an extra source only: Claude searches the web itself
             log.warning("deck: no %s (%s)", name, type(exc).__name__)
-            facts[name] = []
+            facts[name] = None
     try:
-        slides, usage = deck.write(llm, deck.request(now, facts["posts"], facts["reports"], market_tz=settings.market.timezone,
-                                                     session_close=settings.market.session_close), searches=cfg.searches)
+        user = deck.request(now, facts["posts"] or [], facts["reports"] or [], market_tz=settings.market.timezone,
+                            session_close=settings.market.session_close)
+        slides, usage = deck.write(llm, user, searches=cfg.searches)
     except ScreenerError as exc:
         log.error("deck: %s", exc)
         print(f"deck-write: status=error {type(exc).__name__}")
         return 1
     Path(out).write_text(json.dumps(slides, ensure_ascii=False), encoding="utf-8")
-    print(f"deck-write: status=ok, posts={len(facts['posts'])}, reports={len(facts['reports'])}, "
-          f"events={len(slides['events'])}, searches={usage.get('web_searches')}")
+    read = ", ".join(f"{name}={'failed' if lines is None else len(lines)}" for name, lines in facts.items())
+    print(f"deck-write: status=ok, {read}, events={len(slides['events'])}, searches={usage.get('web_searches')}")
     return 0
 
 

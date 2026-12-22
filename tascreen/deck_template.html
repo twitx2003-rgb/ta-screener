@@ -307,7 +307,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
     }
     for (const kid of kids.flat()) {
       if (kid == null || kid === false || kid === "") continue;
-      el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+      // a range or a vote ("4.00%-4.25%", "331-0") never breaks after its hyphen (U+2060 joins the
+      // line; a non-breaking hyphen would swap the two numbers in right-to-left text)
+      el.append(kid instanceof Node ? kid : document.createTextNode(String(kid).replace(/([\d%])-(?=\$?\d)/g, "$1-\u2060")));
     }
     return el;
   }
