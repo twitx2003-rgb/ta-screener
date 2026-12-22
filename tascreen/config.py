@@ -297,19 +297,14 @@ class AlertsSettings:
 
 @dataclass(frozen=True)
 class XNewsSettings:
-    # Breaking Wall Street news from X accounts the owner chose (tascreen/xnews.py;
+    # Breaking Wall Street news from the accounts the owner follows (tascreen/xnews.py;
     # owner's request 2026-09-27): Claude picks what matters, the bot sends a Hebrew summary.
     enabled: bool = True
     until: str = ""                    # the last day (YYYY-MM-DD): after it one notice, then silence; "": no end
-    accounts: tuple = ()
-    # where the posts come from (owner, 2026-12-22): "bluesky" (free, tascreen/bsky.py; twitterapi.io,
-    # the X reader, shut down for good on 2026-12-19) or "x" (a twitterapi.io-shaped paid reader)
-    source: str = "bluesky"
-    bluesky_accounts: tuple = ()
+    accounts: tuple = ()               # on Bluesky (tascreen/bsky.py), like reuters.com
     min_importance: int = 3            # 1-5; 3 = a useful Wall Street update (owner, 2026-09-28)
     weekend_min_importance: int = 4    # Saturday and Sunday: only the dramatic, and what matters for the week
-    daily_read_cap: int = 2000         # posts read a day, at most (the reader is paid per post)
-    with_replies: bool = False
+    daily_read_cap: int = 2000         # posts read a day, at most
     # Claude is shared with the chart analyses: the posts are read every
     # run, but judged together at most every `claude_every_minutes`, `claude_daily_cap` a day
     claude_daily_cap: int = 45
@@ -318,11 +313,6 @@ class XNewsSettings:
     # `daily_max` regular ones a day spread over the news hours (a 5 always goes)
     max_per_round: int = 2
     daily_max: int = 12
-    low_balance_usd: float = 2.0       # a weekly look at the reader's balance; warn below this (0: off)
-    # a company's results above this market cap get the X picture of the breakdown and the
-    # stock's move (owner, 2026-10-28); 0: off. Pictures from these accounts are offered first.
-    earnings_min_cap_usd: float = 3.0e11
-    earnings_image_accounts: tuple = ()
     # fewer messages at night (owner, 2026-11-14): between night_start and night_end, Israel
     # time, only stories rated night_min_importance go out, at most night_max_per_round a
     # round; the rest wait for the morning digest
@@ -330,10 +320,8 @@ class XNewsSettings:
     night_end: str = "07:00"
     night_min_importance: int = 5
     night_max_per_round: int = 1
-    # owner, 2026-11-03: calls kept for after the close (the evening's earnings), and the
-    # investor call's summary this many minutes after a report's story (0: none)
+    # owner, 2026-11-03: calls kept for after the close (the evening's earnings)
     claude_evening_reserve: int = 15
-    call_summary_after_minutes: int = 120
     model: str = "sonnet"
     effort: str = "low"
     timeout_s: int = 300
@@ -341,7 +329,7 @@ class XNewsSettings:
     def __post_init__(self):
         from datetime import date
 
-        from .xnews import account_name
+        from .bsky import handle_name
 
         object.__setattr__(self, "until", str(self.until or "").strip())
         try:
@@ -351,25 +339,9 @@ class XNewsSettings:
             raise ConfigError(f"xnews.until must be a YYYY-MM-DD date or empty, got '{self.until}'") from None
         raw = self.accounts or ()
         if isinstance(raw, str) or not isinstance(raw, (list, tuple)):
-            raise ConfigError("xnews.accounts must be a list of X account names")
-        try:
-            names = tuple(dict.fromkeys(account_name(a) for a in raw))
-        except Exception as exc:
-            raise ConfigError(f"xnews.accounts: {exc}") from None
-        object.__setattr__(self, "accounts", names)
-        from .bsky import handle_name
-
-        if self.source not in ("bluesky", "x"):
-            raise ConfigError(f"xnews.source must be bluesky or x, got '{self.source}'")
-        raw = self.bluesky_accounts or ()
-        if isinstance(raw, str) or not isinstance(raw, (list, tuple)):
-            raise ConfigError("xnews.bluesky_accounts must be a list of Bluesky handles")
-        object.__setattr__(self, "bluesky_accounts", tuple(dict.fromkeys(handle_name(a) for a in raw)))
-        for name in ("claude_evening_reserve", "call_summary_after_minutes"):
-            object.__setattr__(self, name, int(getattr(self, name)))
-        if not (0 <= self.claude_evening_reserve < self.claude_daily_cap and 0 <= self.call_summary_after_minutes <= 600):
-            raise ConfigError("xnews: claude_evening_reserve 0..claude_daily_cap, call_summary_after_minutes 0..600")
-        for name in ("min_importance", "weekend_min_importance", "daily_read_cap", "timeout_s", "claude_daily_cap",
+            raise ConfigError("xnews.accounts must be a list of Bluesky handles")
+        object.__setattr__(self, "accounts", tuple(dict.fromkeys(handle_name(a) for a in raw)))
+        for name in ("claude_evening_reserve", "min_importance", "weekend_min_importance", "daily_read_cap", "timeout_s", "claude_daily_cap",
                      "claude_every_minutes", "max_per_round", "daily_max"):
             object.__setattr__(self, name, int(getattr(self, name)))
         if not 1 <= self.min_importance <= 5:
@@ -384,15 +356,14 @@ class XNewsSettings:
             raise ConfigError("xnews.timeout_s must be at least 30")
         if not 1 <= self.claude_daily_cap <= 200:
             raise ConfigError("xnews.claude_daily_cap must be 1..200")
+        if not 0 <= self.claude_evening_reserve < self.claude_daily_cap:
+            raise ConfigError("xnews.claude_evening_reserve must be 0..claude_daily_cap")
         if not 10 <= self.claude_every_minutes <= 180:
             raise ConfigError("xnews.claude_every_minutes must be 10..180")
         if not 1 <= self.max_per_round <= 10:
             raise ConfigError("xnews.max_per_round must be 1..10")
         if not 1 <= self.daily_max <= 100:
             raise ConfigError("xnews.daily_max must be 1..100")
-        object.__setattr__(self, "low_balance_usd", float(self.low_balance_usd))
-        if not 0 <= self.low_balance_usd <= 100:
-            raise ConfigError("xnews.low_balance_usd must be 0..100")
         for name in ("night_start", "night_end"):
             value = str(getattr(self, name))
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
@@ -404,16 +375,6 @@ class XNewsSettings:
             raise ConfigError("xnews.night_min_importance must be 1..5")
         if not 1 <= self.night_max_per_round <= 10:
             raise ConfigError("xnews.night_max_per_round must be 1..10")
-        object.__setattr__(self, "earnings_min_cap_usd", float(self.earnings_min_cap_usd))
-        if self.earnings_min_cap_usd < 0:
-            raise ConfigError("xnews.earnings_min_cap_usd must be 0 (off) or a market cap in USD")
-        raw = self.earnings_image_accounts or ()
-        if isinstance(raw, str) or not isinstance(raw, (list, tuple)):
-            raise ConfigError("xnews.earnings_image_accounts must be a list of X account names")
-        try:
-            object.__setattr__(self, "earnings_image_accounts", tuple(account_name(a) for a in raw))
-        except Exception as exc:
-            raise ConfigError(f"xnews.earnings_image_accounts: {exc}") from None
 
 
 @dataclass(frozen=True)

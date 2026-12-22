@@ -196,19 +196,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--limit", type=int, metavar="N",
                         help="With --bars/--update/--backfill-outcomes: only the N largest "
                              "symbols (a pilot run)")
-    parser.add_argument("--setup-x", action="store_true",
-                        help="Save the twitterapi.io key (asked for, never shown) and test it")
-    parser.add_argument("--x-discover", metavar="ACCOUNT",
-                        help="One real search for an X account: print the answer's keys (no post text)")
-    parser.add_argument("--earnings-now", metavar="TICKER",
-                        help="One company's last report now: the breakdown picture, the stated move and the "
-                             "investor call's summary, to the group (GitHub: xnews.yml's earnings_now)")
-    parser.add_argument("--x-vision-check", action="store_true",
-                        help="One real post picture -> Claude's explanation -> Telegram (confirms the "
-                             "picture call; normal terminal or xnews.yml with check_vision)")
     parser.add_argument("--x-latest", type=int, nargs="?", const=60, metavar="MINUTES",
                         help="Print the accounts' posts of the last MINUTES (default 60), for the "
-                             "news-analyst agent. Paid per post; this computer only, never in CI logs")
+                             "news-analyst agent. This computer only, never in CI logs")
     parser.add_argument("--xnews", action="store_true",
                         help="One pass: new posts of xnews.accounts -> Claude picks -> Telegram "
                              "(normal terminal or xnews.yml)")
@@ -1388,20 +1378,6 @@ def _market_snapshot(settings, store, day) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(moves), encoding="utf-8")
     return "saved"
-
-
-def _market_caps(settings) -> dict[str, float]:
-    """{"NVDA": market cap} from the newest saved universe (the news runner gets it with the
-    bars, .github/state.sh); {} without one, and the earnings pictures are skipped."""
-    from tascreen import xnews
-    from tascreen.store import Store
-
-    try:
-        latest = Store(settings.data_dir).latest_universe()
-    except Exception as exc:  # noqa: BLE001 — a missing or odd universe only skips the pictures
-        log.warning("universe for the earnings pictures: %s", type(exc).__name__)
-        return {}
-    return xnews.caps_by_ticker(latest[1]) if latest else {}
 
 
 def _saved_holdings(settings) -> list[str]:
@@ -2779,72 +2755,13 @@ def scan_symbol(settings, symbol: str) -> int:
     return 0
 
 
-def setup_x(settings) -> int:
-    import getpass
-    import time
-
-    from tascreen import xnews
-
-    print("\nחיבור השירות שקורא ציוצים מ-X. הדבק את המפתח מהאתר twitterapi.io ולחץ Enter.")
-    print("המפתח לא יוצג על המסך בזמן ההדבקה, וזה תקין.\n")
-    key = getpass.getpass("Key: ").strip()
-    if not key:
-        print("\nלא הודבק מפתח.\n")
-        return 1
-    try:
-        xnews.XSource(key).search_page(f"from:Reuters since_time:{int(time.time()) - 3600}")
-    except ScreenerError as exc:
-        print(f"\nהמפתח לא עובד: {exc}\n")
-        return 1
-    path = xnews.save_key(key)
-    print(f"\nהמפתח עובד ונשמר במחשב: {path}")
-    print("עכשיו שמור אותו גם ב-GitHub (Settings > Secrets and variables > Actions):")
-    print("  X_API_KEY = אותו מפתח שהדבקת עכשיו\n")
-    return 0
-
-
-def _x_source():
-    from tascreen import xnews
-
-    key = xnews.key_from_environment()
-    if not key:
-        raise ConfigError("no twitterapi.io key: run `run.py --setup-x` (or set X_API_KEY)")
-    return xnews.XSource(key)
-
-
 def _news_source(settings):
-    """The news desk's reader and its accounts: Bluesky (free; the default since twitterapi.io
-    shut down on 2026-12-19) or the paid X reader."""
+    """The news desk's reader (Bluesky's free API; tascreen/bsky.py) and the accounts it reads."""
     from tascreen.bsky import BlueskySource
 
-    cfg = settings.xnews
-    if cfg.source == "bluesky":
-        if not cfg.bluesky_accounts:
-            raise ConfigError("xnews.source is bluesky but xnews.bluesky_accounts is empty")
-        return BlueskySource(), list(cfg.bluesky_accounts)
-    return _x_source(), list(cfg.accounts)
-
-
-def x_discover(settings, account: str) -> int:
-    """The real answer's shape, so the fields in tascreen/xnews.py are confirmed, not guessed."""
-    import time
-
-    from tascreen import xnews
-
-    name = xnews.account_name(account)
-    page = _x_source().search_page(f"from:{name} since_time:{int(time.time()) - 7 * 86400}")
-    print(f"answer keys: {sorted(page)}")
-    tweets = page.get("tweets")
-    print(f"tweets: {type(tweets).__name__}, {len(tweets) if isinstance(tweets, list) else '-'} on this page")
-    if isinstance(tweets, list) and tweets and isinstance(tweets[0], dict):
-        first = tweets[0]
-        print(f"post keys: {sorted(first)}")
-        if isinstance(first.get("author"), dict):
-            print(f"author keys: {sorted(first['author'])}")
-        post = xnews.to_post(first)
-        print(f"parsed: id={post.id} author={post.author} reply={post.is_reply} "
-              f"created={post.created_at} text={len(post.text)} chars")
-    return 0
+    if not settings.xnews.accounts:
+        raise ConfigError("xnews.accounts is empty")
+    return BlueskySource(), list(settings.xnews.accounts)
 
 
 def x_latest(settings, minutes: int) -> int:
@@ -2861,41 +2778,6 @@ def x_latest(settings, minutes: int) -> int:
         print(f"[{post.created_at}] @{post.author}: {post.text}\n  {post.url}"
               + (f"\n  picture: {post.photo}" if post.photo else ""))
     print(f"\n{len(posts)} posts in the last {minutes} minutes")
-    return 0
-
-
-def x_vision_check(settings) -> int:
-    """The picture call on a real post, end to end. The public log gets one status word;
-    the explanation (or the error) goes to the owner's Telegram."""
-    import time
-
-    from tascreen import xnews
-    from tascreen.llm import ClaudeCodeLLM
-    from tascreen.notify import from_environment
-
-    cfg, bot = settings.xnews, from_environment()
-    if bot is None:
-        raise ConfigError("no Telegram bot: run `run.py --setup-telegram`")
-    source = _x_source()
-    post = None
-    for account in ("charliebilello", "KobeissiLetter", "Callum_Thomas"):
-        page = source.search_page(f"from:{account} since_time:{int(time.time()) - 7 * 86400} filter:images")
-        post = next((p for p in map(xnews.to_post, page.get("tweets") or []) if p.photo), None)
-        if post:
-            break
-    if post is None:
-        print("vision: no post with a picture found")
-        return 1
-    pick = {"importance": 4, "summary_he": "בדיקה: כך ייראה הסבר לתמונה מציוץ אמיתי."}
-    try:
-        llm = ClaudeCodeLLM(model=cfg.model, effort=cfg.effort, timeout_s=cfg.timeout_s)
-        explained = xnews.explain_images([(post, pick)], llm)
-    except ScreenerError as exc:
-        bot.send(f"🧪 בדיקת ההסבר לתמונות נכשלה: {exc}"[:3500])
-        print(f"vision: failed ({type(exc).__name__})")
-        return 1
-    bot.send_photo_url(post.photo, "🧪 " + xnews.item(post, pick, with_image=True), html=True)
-    print(f"vision: ok (explained={explained})")
     return 0
 
 
@@ -2918,73 +2800,23 @@ def xnews_pass(settings) -> int:
         print(f"xnews: status=ended (after {cfg.until})")
         return 0
     source, accounts = _news_source(settings)
-    searchable = getattr(source, "searchable", True)
     summary = xnews.run_once(
         accounts=accounts, source=source,
         llm_factory=lambda: ClaudeCodeLLM(model=cfg.model, effort=cfg.effort, timeout_s=cfg.timeout_s),
         send=lambda text: bot.send(text, html=True),
         send_photo=lambda url, caption: bot.send_photo_url(url, caption, html=True),
-        # no drawn card for a post without a photo (owner, 2026-10-20; it was 2026-10-10's)
-        send_png=lambda png, caption: bot.send_photo(png, caption, "news.png", html=True),
         send_album=bot.send_album,
         state_path=state_path, now=now,
         min_importance=cfg.min_importance, daily_read_cap=cfg.daily_read_cap,
         weekend_min_importance=cfg.weekend_min_importance,
         llm_daily_cap=cfg.claude_daily_cap, llm_min_interval_s=cfg.claude_every_minutes * 60,
         max_per_round=cfg.max_per_round, daily_max=cfg.daily_max,
-        low_balance_usd=cfg.low_balance_usd if cfg.source == "x" else 0.0,
         holdings=_saved_holdings(settings), send_private=_private_sender(),
-        # the earnings pictures and the call summaries are X searches: off without search
-        market_caps=_market_caps(settings) if searchable else None,
-        earnings_min_cap=cfg.earnings_min_cap_usd if searchable else 0.0,
-        earnings_accounts=cfg.earnings_image_accounts,
         night_hours=(cfg.night_start, cfg.night_end), night_min_importance=cfg.night_min_importance,
         night_max_per_round=cfg.night_max_per_round,
-        llm_evening_reserve=cfg.claude_evening_reserve, call_after_s=cfg.call_summary_after_minutes * 60,
-        with_replies=cfg.with_replies)
+        llm_evening_reserve=cfg.claude_evening_reserve)
     print("xnews: " + " ".join(f"{k}={v}" for k, v in summary.items()))
     return 0
-
-
-def earnings_now(settings, ticker: str) -> int:
-    """One company's last report, now (owner, 2026-11-03: Palantir's never came: the news's
-    Claude cap ran out as it came out): the X picture that breaks the quarter down, the stock's
-    stated move and the investor call's summary, from the last day's posts, to the group.
-    One status line."""
-    from datetime import datetime, timezone
-
-    from tascreen import xnews
-    from tascreen.llm import ClaudeCodeLLM
-    from tascreen.notify import from_environment
-
-    cfg = settings.xnews
-    ticker = ticker.strip().upper().lstrip("$")
-    if not xnews.EARNINGS_TICKER.match(ticker):
-        raise ConfigError(f"'{ticker[:12]}' is not a ticker")
-    bot = from_environment()
-    if bot is None:
-        raise ConfigError("no Telegram bot")
-    source, llm = _x_source(), ClaudeCodeLLM(model=cfg.model, effort=cfg.effort, timeout_s=cfg.timeout_s)
-    stamp = int(datetime.now(timezone.utc).timestamp())
-    post = xnews.Post(id="0", author="", text="", url="", created_at="", is_reply=False)
-    pick = {"earnings_of": ticker, "summary_he": f"דוח הרבעון של {ticker}", "importance": 4}
-    got = xnews.earnings_visuals([(post, pick)], source, llm, caps={ticker: 1.0}, min_cap=0.0, stamp=stamp,
-                                 preferred=cfg.earnings_image_accounts, lookback_s=24 * 3600)
-    lines = [f"📊 <b>דוח הרבעון · {ticker}</b>"] + [html_escape(pick[k]) for k in ("image_he", "move_he") if pick.get(k)]
-    if pick.get("earnings_photo"):
-        bot.send_photo_url(pick["earnings_photo"], "\n".join(lines), html=True)
-    call = xnews.call_summary(ticker, source, llm, since=stamp - 24 * 3600, preferred=cfg.earnings_image_accounts)
-    if call is not None:
-        bot.send(xnews.call_message(call), html=True)
-    print(f"earnings-now: {ticker} picture={bool(pick.get('earnings_photo'))} call={call is not None} "
-          f"searches={source.calls} claude={got['calls'] + 1}")
-    return 0
-
-
-def html_escape(text: str) -> str:
-    import html
-
-    return html.escape(str(text))
 
 
 def update(settings, limit: int | None, stop_at=None) -> int:
@@ -3078,10 +2910,6 @@ def main(argv: list[str] | None = None) -> int:
         (args.ci_live, lambda: ci_live(settings, args.max_minutes or 345)),
         (args.telegram_webhook, lambda: telegram_webhook(settings, args.telegram_webhook)),
         (args.analyze_eval is not None, lambda: analyze_eval(settings, args.analyze_eval or None, args.until)),
-        (args.setup_x, lambda: setup_x(settings)),
-        (args.x_discover, lambda: x_discover(settings, args.x_discover)),
-        (args.x_vision_check, lambda: x_vision_check(settings)),
-        (args.earnings_now, lambda: earnings_now(settings, args.earnings_now)),
         (args.x_latest is not None, lambda: x_latest(settings, args.x_latest)),
         (args.xnews, lambda: xnews_pass(settings)),
     )

@@ -1,9 +1,9 @@
-# Breaking Wall Street news from X (owner's request, 2026-09-27): every 10 minutes the
-# new posts of config.yaml's xnews.accounts are read through twitterapi.io (paid per post),
-# Claude Code picks only what matters (the owner's subscription), and the bot sends a
-# short Hebrew summary with a link. What was seen is kept on the "xnews" branch of the
-# PRIVATE state repository. This repository is public, and so is this log: it shows one
-# line of counts, never a post.
+# Breaking Wall Street news (owner's request, 2026-09-27): every 10 minutes the new posts of
+# config.yaml's xnews.accounts are read (Bluesky's free public API), Claude Code picks only what
+# matters (the owner's subscription), and the bot sends a short Hebrew summary with a link. What
+# was seen is kept on the "xnews" branch of the PRIVATE state repository. This repository is
+# public, and so is this log: it shows one line of counts, never a post. The loop is also the
+# guard that starts the live watch, the nightly run and the daily deck when they are due.
 name: xnews
 
 on:
@@ -20,20 +20,13 @@ on:
         description: "Only try the morning digest now, sent to the owner's private chat (not recorded)"
         type: boolean
         default: false
-      check_vision:
-        description: "Only check the picture explanations (one real post picture -> Telegram)"
-        type: boolean
-        default: false
-      earnings_now:
-        description: "Only one company's last report now (a ticker, e.g. PLTR): breakdown picture, move, investor call"
-        default: ""
 
 permissions:
   contents: read
 
 concurrency:
   # its own group: never waits for, or delays, the nightly run; a digest trial runs beside the loop
-  group: ${{ inputs.digest_trial && 'xnews-digest-trial' || inputs.earnings_now != '' && 'xnews-earnings' || 'xnews' }}
+  group: ${{ inputs.digest_trial && 'xnews-digest-trial' || 'xnews' }}
   cancel-in-progress: false
 
 jobs:
@@ -62,22 +55,18 @@ jobs:
       - name: Get what was seen
         run: bash .github/xnews.sh restore
 
-      # a story without a photo gets a drawn picture, with the named stock's candles
-      # (owner, 2026-10-10); without the bars the picture goes without a chart
+      # they come with the companies' names and market caps, for Sunday's earnings calendar
       - name: Get the stored bars
         run: bash .github/xnews.sh bars
 
       - name: Read, pick, send (a pass every 10 minutes for 5.5 hours)
         env:
-          X_API_KEY: ${{ secrets.X_API_KEY }}
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}     # Sunday's earnings calendar
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
           GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
-          CHECK_VISION: ${{ inputs.check_vision }}
-          EARNINGS_NOW: ${{ inputs.earnings_now }}
           DIGEST_TRIAL: ${{ inputs.digest_trial }}
         run: |
           if [ "$DIGEST_TRIAL" = "true" ]; then
@@ -86,24 +75,11 @@ jobs:
             grep -h '^digest: ' "$RUNNER_TEMP/digest.log" | tail -n 1
             exit $code
           fi
-          if [ -n "$EARNINGS_NOW" ]; then
-            code=0
-            python -u run.py --earnings-now "$EARNINGS_NOW" > "$RUNNER_TEMP/earnings.log" 2>&1 || code=$?
-            grep -h '^earnings-now: ' "$RUNNER_TEMP/earnings.log" | tail -n 1
-            if [ "$code" != 0 ]; then grep -oE '[A-Z][A-Za-z]*(Error|Exception)' "$RUNNER_TEMP/earnings.log" | tail -n 1; fi
-            exit $code
-          fi
-          if [ "$CHECK_VISION" = "true" ]; then
-            python -u run.py --x-vision-check > "$RUNNER_TEMP/xnews.log" 2>&1
-            code=$?
-            grep -h '^vision: ' "$RUNNER_TEMP/xnews.log" | tail -n 1
-            exit $code
-          fi
           end=$(( $(date +%s) + 330 * 60 ))
           fails=0
           while :; do
             hour=$((10#$(date -u +%H)))
-            if [ "$hour" -ge 4 ]; then    # 07:00-03:00 Israel time (Bluesky needs no key; X needs X_API_KEY)
+            if [ "$hour" -ge 4 ]; then    # 07:00-03:00 Israel time
               # one failed pass never ends the loop (2026-10-29: "bash -e" stopped two runs); its
               # error class goes to this public log, the log's tail (keys masked) to the private
               # xnews branch (data/xnews/errors.log)
@@ -161,7 +137,7 @@ jobs:
           python -c "from tascreen import github; print('continuation:', github.dispatch('xnews.yml', {}))"
 
       - name: Keep what was seen
-        if: always() && inputs.check_vision != true && inputs.digest_trial != true
+        if: always() && inputs.digest_trial != true
         run: bash .github/xnews.sh keep
 
       # owner, 2026-12-09: a broken bot must not go silent - the group hears about it
@@ -171,4 +147,4 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
-        run: python run.py --ci-alert "חדשות הטוויטר" 2> /dev/null || true
+        run: python run.py --ci-alert "סבב החדשות" 2> /dev/null || true

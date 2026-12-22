@@ -64,7 +64,7 @@ def test_a_deck_without_its_main_slides_is_not_published(gap):
 
 def test_the_news_posts_are_about_money_one_a_company_a_few_an_outlet():
     def post(i, text, author="reuters.com"):
-        return Post(id=str(i), author=author, text=text, url="", created_at=f"2026-12-23T0{i}:00:00Z", is_reply=False)
+        return Post(id=str(i), author=author, text=text, url="", created_at=f"2026-12-23T0{i}:00:00Z")
 
     class Source:
         def new_posts(self, accounts, since):

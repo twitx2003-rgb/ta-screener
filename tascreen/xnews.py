@@ -1,33 +1,22 @@
-"""Breaking Wall Street news from X accounts the owner chose, to the Telegram bot.
+"""Breaking Wall Street news from the news outlets the owner follows, to the Telegram bot.
 
-Every run (xnews.yml, every 10 minutes) reads the chosen accounts' new posts through
-twitterapi.io (a paid third-party reader: 1 USD = 100,000 credits, 15 credits a call at
-least, 0.15 USD per 1,000 posts; checked 2026-09-27), asks Claude once which of them
-matter for Wall Street, and sends only those as a short Hebrew summary with a link.
-Nothing new -> no model call; nothing important -> no message.
+Every run (xnews.yml, every 10 minutes) reads the accounts' new posts (tascreen/bsky.py: Bluesky's
+free public API), asks Claude once which of them matter for Wall Street, and sends only those as
+a short Hebrew summary with a link. Nothing new -> no model call; nothing important -> no message.
 
-The API shape below is from the service's documentation (GET
-/twitter/tweet/advanced_search, header X-API-Key, query + queryType + cursor; posts
-under "tweets" with id, text, url, createdAt, author, isReply; X search operators
-since_time: and -filter:replies). It is NOT yet confirmed
-against a real answer: `run.py --x-discover ACCOUNT` prints the real keys, and every
-field goes through `pick`, which fails with the keys actually present.
-
-The key is a secret: X_API_KEY (a GitHub secret on Actions) or ~/.ta-screener/x.json on
-the owner's computer; never printed. Post texts never go to the public Actions log.
+Until 2026-12-19 the posts came from X through twitterapi.io, a paid reader that shut down for
+good. What needed its search went with it: the picture of a large company's results, the
+summary of its investor call (both last in commit 13b9f57). The module, its state and the
+workflow keep the name "xnews". Post texts never go to the public Actions log.
 """
 from __future__ import annotations
 
 import html
 import json
 import logging
-import os
 import re
-import time
-import urllib.error
-import urllib.parse
 import urllib.request
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -37,22 +26,12 @@ from .errors import ProviderError
 from .agents import prompt as agent_prompt
 from .analyst.text_rules import banned, style_warnings
 from . import watchlist
-from .fields import pick
+from .bsky import PHOTO_HOST
 from .llm import UsageLimit
 
 log = logging.getLogger(__name__)
 
-API = "https://api.twitterapi.io"
-CREDENTIALS = Path("~/.ta-screener/x.json")
-ACCOUNT = re.compile(r"^@?([A-Za-z0-9_]{1,15})$")
-# Accounts per search call ("from:a OR from:b ..."): fewer calls, same posts. Every call costs
-# 15 credits even when it finds nothing, and about half the bill was such empty calls (owner,
-# 2026-10-06: 10 accounts a call -> 7 calls a pass), so the cleaned list fits one call.
-QUERY_ACCOUNTS = 20
-# Pages of up to 20 posts per call: 10 posts per account at most, as with 10 accounts and 5
-# pages, so the morning's catch-up of the night is not cut shorter by the bigger groups.
-MAX_PAGES = 10
-OVERLAP_S = 120              # each search starts a little before the last one ended; ids dedupe
+OVERLAP_S = 120              # each read starts a little before the last one ended; ids dedupe
 # After a gap (the night, a weekend, a stopped workflow) at most this much is read back. It
 # was one hour (a night of 63 accounts flooded the chat); since `ration` sends at most two a
 # round, it covers the night (03:00-07:00 Israel), so the morning digest (tascreen/digest.py)
@@ -61,23 +40,7 @@ MAX_LOOKBACK_S = int(4.5 * 3600)
 SENT_KEPT = 2000             # post ids remembered so a post is never judged or sent twice
 SUMMARY_MAX = 220            # the owner wants it short (2026-09-27): one sentence
 ANALYSIS_MAX = 360           # ...and then a short analysis (owner, same day): 1-2 sentences
-PHOTO_HOST = "https://pbs.twimg.com/"
-BSKY_PHOTO_HOST = "https://cdn.bsky.app/"   # tascreen/bsky.py: the free source since 2026-12-22
 READ_ALERT_AFTER = 3         # failed reads in a row (about 30 minutes) before the group hears of it
-# The reader's balance (owner, 2026-09-28): checked once a week, a Telegram warning when low.
-# twitterapi.io's low-balance e-mail: 1,000,000 credits = 10.00 USD; its price: 0.15 USD per
-# 1,000 posts. GET /oapi/my/info answered recharge_credits and total_bonus_credits (live, 2026-09-28).
-CREDITS_PER_USD = 100_000
-USD_PER_POST = 0.15 / 1000
-BALANCE_EVERY_S = 7 * 24 * 3600
-TOP_UP_URL = "https://twitterapi.io/dashboard"
-
-
-def account_name(raw: str) -> str:
-    match = ACCOUNT.match(str(raw).strip())
-    if not match:
-        raise ProviderError(f"'{raw}' is not an X account name (letters, digits, _; up to 15)")
-    return match.group(1)
 
 
 @dataclass(frozen=True)
@@ -87,141 +50,7 @@ class Post:
     text: str
     url: str
     created_at: str
-    is_reply: bool
     photo: str = ""              # the first attached photo's address, if any
-
-
-# twitterapi.io limits how often an account with a small balance may call (2026-11-22..23: the
-# second search of a pass, right after the first, failed in most passes, and the whole pass was
-# lost): calls start this far apart, and a 429 is tried again after RETRY_429_S. Its short
-# outages too (2026-12-18: "HTTP 503" in four passes in a row, and the group got the failure
-# alert; a minute later the same search answered): a 5xx is tried again the same way.
-CALL_SPACING_S = 5.5
-RETRY_429_S = (6.0, 12.0)
-RETRY_CODES = {429, 500, 502, 503, 504}
-
-
-class XSource:
-    def __init__(self, key: str, *, get: Callable[[str, dict], dict] | None = None,
-                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic):
-        self.key = key.strip()
-        self._get = get or self._http
-        self.calls = 0
-        self._sleep, self._clock, self._last = sleep, clock, None
-
-    def _redact(self, text: str) -> str:
-        return str(text).replace(self.key, "<key>") if self.key else str(text)
-
-    def _http(self, path: str, params: dict) -> dict:
-        request = urllib.request.Request(f"{API}{path}?{urllib.parse.urlencode(params)}",
-                                         headers={"X-API-Key": self.key})
-        for wait in (*RETRY_429_S, None):
-            if self._last is not None:
-                self._sleep(max(0.0, self._last + CALL_SPACING_S - self._clock()))
-            self._last = self._clock()
-            try:
-                with urllib.request.urlopen(request, timeout=30) as response:
-                    return json.loads(response.read().decode("utf-8"))
-            except urllib.error.HTTPError as exc:
-                if exc.code in RETRY_CODES and wait is not None:
-                    log.info("X reader %s: HTTP %s, again in %.0f s", path, exc.code, wait)
-                    self._sleep(wait)
-                    continue
-                raise ProviderError(self._redact(f"X reader {path}: HTTP {exc.code}")) from None
-            except (OSError, ValueError) as exc:
-                raise ProviderError(self._redact(f"X reader {path}: {type(exc).__name__}: {exc}")) from None
-        raise AssertionError("unreachable")
-
-    def balance_usd(self) -> float:
-        """The account's credits (paid and bonus) in USD."""
-        info = self._get("/oapi/my/info", {})
-        if not isinstance(info, dict):
-            raise ProviderError(f"X reader balance: expected an object, got {type(info).__name__}")
-        credits = (float(pick(info, ["recharge_credits"], context="X reader balance"))
-                   + float(pick(info, ["total_bonus_credits"], context="X reader balance")))
-        return credits / CREDITS_PER_USD
-
-    def search_page(self, query: str, cursor: str = "") -> dict:
-        self.calls += 1
-        params = {"query": query, "queryType": "Latest"}
-        if cursor:
-            params["cursor"] = cursor
-        answer = self._get("/twitter/tweet/advanced_search", params)
-        if not isinstance(answer, dict):
-            raise ProviderError(f"X reader: expected an object, got {type(answer).__name__}")
-        if answer.get("status") == "error":
-            raise ProviderError(self._redact(f"X reader: {answer.get('msg') or answer.get('message') or 'error'}"))
-        return answer
-
-    def new_posts(self, accounts: list[str], since: int, *, with_replies: bool = False) -> list[Post]:
-        """Posts by these accounts since the Unix time `since`, oldest first."""
-        found: dict[str, Post] = {}
-        for start in range(0, len(accounts), QUERY_ACCOUNTS):
-            group = accounts[start:start + QUERY_ACCOUNTS]
-            query = "(" + " OR ".join(f"from:{a}" for a in group) + f") since_time:{int(since)}"
-            if not with_replies:
-                query += " -filter:replies"      # replies are paid for too; isReply stays checked
-            cursor = ""
-            for _ in range(MAX_PAGES):
-                page = self.search_page(query, cursor)
-                rows = pick(page, ("tweets",), context="X search") or []
-                for row in rows:
-                    post = to_post(row)
-                    if with_replies or not post.is_reply:
-                        found[post.id] = post
-                # the service can offer a next page that is empty (live, 2026-09-27): each is paid
-                if not rows or not page.get("has_next_page") or not page.get("next_cursor"):
-                    break
-                cursor = str(page["next_cursor"])
-        return sorted(found.values(), key=lambda p: (len(p.id), p.id))
-
-
-def to_post(row: dict) -> Post:
-    context = "X post"
-    author = pick(row, ("author",), context=context)
-    name = pick(author, ("userName", "username", "screen_name"), context="X post author")
-    post_id = str(pick(row, ("id",), context=context))
-    url = pick(row, ("url", "twitterUrl"), context=context, allow_null=True) or \
-        f"https://x.com/{name}/status/{post_id}"
-    return Post(id=post_id, author=str(name), text=str(pick(row, ("text",), context=context)),
-                url=str(url), created_at=str(pick(row, ("createdAt",), context=context, allow_null=True) or ""),
-                is_reply=bool(pick(row, ("isReply",), context=context, allow_null=True)), photo=first_photo(row))
-
-
-def first_photo(row: dict) -> str:
-    """The first photo attached to a post, or "". Checked live (2026-09-27): media sit in
-    extendedEntities.media[], each with `type` ("photo", "video", "animated_gif") and
-    `media_url_https` on pbs.twimg.com. A post without media has no such list, which is
-    not an error; a video's still frame is not taken."""
-    media = (row.get("extendedEntities") or {}).get("media") if isinstance(row.get("extendedEntities"), dict) else None
-    for item in media if isinstance(media, list) else []:
-        if isinstance(item, dict) and item.get("type") == "photo":
-            url = str(item.get("media_url_https") or "")
-            if url.startswith(PHOTO_HOST):
-                return url
-    return ""
-
-
-# --- the owner's key -------------------------------------------------------------------
-
-def key_from_environment() -> str | None:
-    if os.environ.get("X_API_KEY"):
-        return os.environ["X_API_KEY"].strip()
-    try:
-        return json.loads(CREDENTIALS.expanduser().read_text(encoding="utf-8"))["key"].strip()
-    except (OSError, ValueError, KeyError, AttributeError):
-        return None
-
-
-def save_key(key: str) -> Path:
-    path = CREDENTIALS.expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"key": key.strip()}), encoding="utf-8")
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
-    return path
 
 
 # --- what the last runs saw --------------------------------------------------------------
@@ -312,11 +141,10 @@ def schema() -> dict:
                            "analysis_he": {"type": "string"},
                            "same_story_as": {"type": "string"},
                            "repeat_of_sent": {"type": "boolean"},
-                           "earnings_of": {"type": "string"},
                            "headline_he": {"type": "string"},
                            "topic": {"type": "string"}},
             "required": ["post_id", "importance", "summary_he", "analysis_he", "same_story_as",
-                         "repeat_of_sent", "earnings_of", "headline_he", "topic"],
+                         "repeat_of_sent", "headline_he", "topic"],
             "additionalProperties": False}}},
         "required": ["picks"],
         "additionalProperties": False,
@@ -468,12 +296,10 @@ def triage(posts: list[Post], llm, min_importance: int, note: str = "", *,
             analysis = str(item.get("analysis_he", "")).strip()
             if banned(analysis):             # advice or forecast wording: the news goes without it
                 analysis = ""
-            earnings = str(item.get("earnings_of") or "").strip().lstrip("$").upper()
             topic = str(item.get("topic") or "").strip().lower()
             headline = str(item.get("headline_he") or "").strip().rstrip(".:")
             picks[post_id] = {"importance": importance, "summary_he": summary[:SUMMARY_MAX],
                               "analysis_he": analysis[:ANALYSIS_MAX], "sources": [],
-                              "earnings_of": earnings if EARNINGS_TICKER.match(earnings) else "",
                               "headline_he": headline if len(headline) <= HEADLINE_MAX else "",
                               "topic": topic if TOPIC.match(topic) else ""}
             if counts is not None:           # style slips are counted, never a reason to drop
@@ -511,8 +337,6 @@ def item(post: Post, pick_: dict, *, with_image: bool = False) -> str:
                 f"{RLM}{html.escape(pick_['summary_he'])} {link}")
     else:
         text = f"{RLM}{mark} <b>{html.escape(pick_['summary_he'])}</b> {link}"
-    if pick_.get("move_he"):
-        text += f"\n{RLM}{html.escape(pick_['move_he'])}"
     if pick_.get("analysis_he"):
         text += f"\n{RLM}💡 {html.escape(pick_['analysis_he'])}"
     if with_image and pick_.get("image_he"):
@@ -544,8 +368,8 @@ def image_schema() -> dict:
 
 
 def fetch_image(url: str) -> tuple[str, bytes] | None:
-    """(media type, bytes) of a picture on pbs.twimg.com (X) or cdn.bsky.app (Bluesky), or None."""
-    if not url.startswith((PHOTO_HOST, BSKY_PHOTO_HOST)):
+    """(media type, bytes) of a post's picture, or None."""
+    if not url.startswith(PHOTO_HOST):
         return None
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ta-screener"}),
@@ -587,186 +411,6 @@ def explain_images(picks: list[tuple[Post, dict]], llm,
     return done
 
 
-# --- a large company's results: the breakdown picture and the stock's move ------------------
-
-EARNINGS_SYSTEM = agent_prompt("earnings-visual-picker")   # tascreen/agents/earnings-visual-picker.md
-EARNINGS_TICKER = re.compile(r"^[A-Z]{1,5}(\.[A-Z])?$")
-EARNINGS_LOOKBACK_S = 12 * 3600   # posts about the report: the last 12 hours
-EARNINGS_TEXTS_MAX = 15           # posts whose text is read for the stock's move
-MOVE_SESSIONS = {"after_hours": "אחרי שעות המסחר", "premarket": "בטרום המסחר", "regular": "במסחר"}
-_PCT = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s?%")
-
-
-def caps_by_ticker(universe) -> dict[str, float]:
-    """{"NVDA": market cap in USD} from a universe frame (symbol "NASDAQ:NVDA", market_cap)."""
-    if universe is None or getattr(universe, "empty", True):
-        return {}
-    return {str(sym).split(":")[-1]: float(cap) for sym, cap in zip(universe["symbol"], universe["market_cap"])
-            if cap == cap}
-
-
-def earnings_schema() -> dict:
-    return {
-        "type": "object",
-        "properties": {"breakdown_post_id": {"type": "string"}, "breakdown_he": {"type": "string"},
-                       "move_pct": {"type": ["number", "null"]}, "move_session": {"type": "string"},
-                       "move_post_id": {"type": "string"}},
-        "required": ["breakdown_post_id", "breakdown_he", "move_pct", "move_session", "move_post_id"],
-        "additionalProperties": False,
-    }
-
-
-def stated_pct(text: str, value: float) -> bool:
-    """The post's text writes this percentage (6.2 matches "+6.2%", "6.2 %", "-6.2%")."""
-    return any(abs(float(m) - abs(value)) <= 0.051 for m in _PCT.findall(text))
-
-
-def move_line(ticker: str, pct: float, session: str) -> str:
-    arrow, verb = ("📈", "עולה") if pct > 0 else ("📉", "יורדת")
-    return f"{arrow} מניית {ticker} {verb} ב-{abs(pct):g}% {MOVE_SESSIONS[session]}"
-
-
-def earnings_visuals(picks: list[tuple[Post, dict]], source: "XSource", llm, *, caps: dict[str, float],
-                     min_cap: float, stamp: int, preferred: tuple | list = (),
-                     fetch: Callable[[str], tuple[str, bytes] | None] = fetch_image,
-                     lookback_s: int = 0) -> dict[str, int]:
-    """For each pick that reports the results of a company worth at least `min_cap` (owner,
-    2026-10-28: "a picture of how the financial numbers break down, and the stock's move"):
-    one X search for recent posts with pictures about its ticker, and one model call that
-    picks the picture showing the quarter's breakdown and reads the stock's move from a
-    post that states it. Sets `earnings_photo` (the picture's address), `image_he` and
-    `move_he` on the pick. A move is kept only when its number is written in that post.
-    Returns counts: searched, posts read, model calls, photos, moves."""
-    out = {"searched": 0, "read": 0, "calls": 0, "photos": 0, "moves": 0}
-    first = {a.lower() for a in preferred}
-    for _post, pick_ in picks:
-        ticker = pick_.get("earnings_of") or ""
-        if not ticker or caps.get(ticker, 0.0) < min_cap:
-            continue
-        query = f"${ticker.split('.')[0]} filter:images -filter:replies since_time:{stamp - (lookback_s or EARNINGS_LOOKBACK_S)}"
-        page = source.search_page(query)
-        out["searched"] += 1
-        rows = page.get("tweets") if isinstance(page.get("tweets"), list) else []
-        out["read"] += len(rows)
-        posts: list[Post] = []
-        for row in rows:
-            try:
-                posts.append(to_post(row))
-            except ProviderError:
-                continue
-        posts.sort(key=lambda q: q.author.lower() not in first)       # trusted accounts first, stable
-        shown, images = [], []
-        for q in posts:
-            image = None
-            if q.photo and len(images) < IMAGES_MAX:
-                got = fetch(q.photo)
-                if got is not None:
-                    images.append(got)
-                    image = len(images)
-            if image is not None or len(shown) < EARNINGS_TEXTS_MAX:
-                shown.append((q, image))
-        if not shown:
-            continue
-        listing = json.dumps({"ticker": ticker, "story_he": pick_["summary_he"],
-                              "posts": [{"post_id": q.id, "author": q.author, "text": q.text, "image": n}
-                                        for q, n in shown]}, ensure_ascii=False, indent=1)
-        answer, _ = llm.complete_with_images(system=EARNINGS_SYSTEM, user=listing, images=images,
-                                             schema=earnings_schema())
-        out["calls"] += 1
-        by_id = {q.id: (q, n) for q, n in shown}
-        chosen = by_id.get(str(answer.get("breakdown_post_id") or ""))
-        about = str(answer.get("breakdown_he") or "").strip()
-        if chosen and chosen[1] is not None and about:
-            pick_["earnings_photo"] = chosen[0].photo
-            pick_["image_he"] = about[:IMAGE_MAX]
-            out["photos"] += 1
-        said = by_id.get(str(answer.get("move_post_id") or ""))
-        pct, session = answer.get("move_pct"), str(answer.get("move_session") or "")
-        if said and isinstance(pct, (int, float)) and pct and session in MOVE_SESSIONS \
-                and stated_pct(said[0].text, float(pct)):
-            pick_["move_he"] = move_line(ticker, float(pct), session)
-            out["moves"] += 1
-    return out
-
-
-CALL_SYSTEM = agent_prompt("earnings-call-summarizer")   # tascreen/agents/earnings-call-summarizer.md
-CALL_POSTS_MAX = 40               # posts read for one call's summary
-CALL_LOOKBACK_MAX_S = 26 * 3600   # never further back than this
-CALL_POINTS_MAX = 5
-
-
-def call_schema() -> dict:
-    return {
-        "type": "object",
-        "properties": {"headline_he": {"type": "string"}, "guidance_he": {"type": "string"},
-                       "points_he": {"type": "array", "items": {"type": "string"}},
-                       "move_pct": {"type": ["number", "null"]}, "move_session": {"type": "string"},
-                       "move_post_id": {"type": "string"}},
-        "required": ["headline_he", "guidance_he", "points_he", "move_pct", "move_session", "move_post_id"],
-        "additionalProperties": False,
-    }
-
-
-def _numbers(text: str) -> set[str]:
-    return {n.replace(",", "") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", text)}
-
-
-def grounded(line: str, posts_text: str) -> bool:
-    """Every number in the line is written in the posts (owner's rule for the news: never a
-    number the sources do not give), and the line carries no advice wording."""
-    return _numbers(line) <= _numbers(posts_text) and not banned(line)
-
-
-def call_summary(ticker: str, source: "XSource", llm, *, since: int, preferred: tuple | list = ()) -> dict | None:
-    """The earnings call's summary from the X posts about `ticker` since `since` (owner,
-    2026-11-03: "the investor call"): {headline_he, guidance_he, points_he, move_he}, every line
-    checked against the posts (`grounded`); None when the posts do not cover the call."""
-    base = ticker.split(".")[0]
-    page = source.search_page(f"${base} -filter:replies since_time:{since}")
-    rows = page.get("tweets") if isinstance(page.get("tweets"), list) else []
-    posts: list[Post] = []
-    for row in rows:
-        try:
-            posts.append(to_post(row))
-        except ProviderError:
-            continue
-    first = {a.lower() for a in preferred}
-    posts.sort(key=lambda q: q.author.lower() not in first)
-    posts = posts[:CALL_POSTS_MAX]
-    if not posts:
-        return None
-    listing = json.dumps({"ticker": base, "posts": [{"post_id": q.id, "author": q.author, "text": q.text}
-                                                    for q in posts]}, ensure_ascii=False, indent=1)
-    answer, _ = llm.complete(system=CALL_SYSTEM, user=listing, schema=call_schema())
-    text = "\n".join(q.text for q in posts)
-    headline = str(answer.get("headline_he") or "").strip()
-    if not headline or not grounded(headline, text):
-        return None
-    guidance = str(answer.get("guidance_he") or "").strip()
-    points = [str(x).strip() for x in answer.get("points_he") or [] if str(x).strip()]
-    out = {"ticker": base, "headline_he": headline,
-           "guidance_he": guidance if guidance and grounded(guidance, text) else "",
-           "points_he": [x for x in points if grounded(x, text)][:CALL_POINTS_MAX], "move_he": ""}
-    said = {q.id: q for q in posts}.get(str(answer.get("move_post_id") or ""))
-    pct, session = answer.get("move_pct"), str(answer.get("move_session") or "")
-    if said and isinstance(pct, (int, float)) and pct and session in MOVE_SESSIONS and stated_pct(said.text, float(pct)):
-        out["move_he"] = move_line(base, float(pct), session)
-    return out
-
-
-def call_message(summary: dict) -> str:
-    """The call's summary as one Telegram HTML message."""
-    e = html.escape
-    lines = [f"🎙️ <b>עיקרי שיחת המשקיעים · {e(summary['ticker'])}</b>", f"<b>{e(summary['headline_he'])}</b>"]
-    if summary.get("move_he"):
-        lines.append(e(summary["move_he"]))
-    if summary.get("guidance_he"):
-        lines.append(f"🔭 <b>תחזית:</b> {e(summary['guidance_he'])}")
-    lines += [f"• {e(x)}" for x in summary.get("points_he") or []]
-    lines.append("<i>סיכום מתוך פוסטים ב-X בזמן השיחה. לא ייעוץ השקעות.</i>")
-    return "\n".join(lines)
-
-
 def before_close(now: datetime, market_tz: str = "America/New_York") -> bool:
     """A trading weekday before 16:00 New York: the evening's earnings are still to come."""
     local = now.astimezone(ZoneInfo(market_tz))
@@ -788,110 +432,37 @@ def message(picks: list[tuple[Post, dict]]) -> str:
 CAPTION_MAX = 1024           # Telegram's limit for a photo's caption
 
 
-def story_symbol(pick_: dict, bars_dir: Path) -> str | None:
-    """The first stock the story names that has stored bars ("NVDA" -> "NASDAQ:NVDA")."""
-    from .analyst import find_symbol
-    from .errors import ConfigError
-
-    for ticker in TICKER.findall(str(pick_.get("summary_he", ""))):
-        if ticker in NOT_COMPANIES:
-            continue
-        try:
-            return find_symbol(bars_dir, ticker)
-        except ConfigError:
-            continue
-    return None
-
-
-def card_png(post: Post, pick_: dict, *, data_dir: Path, now: datetime,
-             tz: str = "Asia/Jerusalem") -> bytes:
-    """A picture drawn for a story that came without one (tascreen/news_card.py), with the
-    named stock's recent candles when its bars are stored."""
-    import tempfile
-
-    from . import news_card
-    from .store import Store
-
-    chart = None
-    symbol = story_symbol(pick_, data_dir / "bars") if (data_dir / "bars").exists() else None
-    if symbol:
-        bars = Store(data_dir).read_bars(symbol)
-        chart = news_card.stock_chart(bars, symbol) if bars is not None else None
-    when = now.astimezone(ZoneInfo(tz)).strftime("%H:%M · %d/%m")
-    with tempfile.TemporaryDirectory(prefix="news-card-", ignore_cleanup_errors=True) as folder:
-        png = news_card.to_png(Path(folder), f"news-{post.id}", headline=pick_["summary_he"],
-                               why=pick_.get("analysis_he", ""), author=post.author,
-                               importance=int(pick_["importance"]), when=when, chart=chart)
-        return png.read_bytes()
-
-
 def deliver(picks: list[tuple[Post, dict]], send: Callable[[str], None],
             send_photo: Callable[[str, str], None] | None, *,
-            picture: Callable[[Post, dict], bytes | None] | None = None,
-            send_png: Callable[[bytes, str], None] | None = None,
-            send_album: Callable[[list[tuple[bytes | str, str]]], None] | None = None) -> int:
+            send_album: Callable[[list[tuple[str, str]]], None] | None = None) -> int:
     """A round's picks in one message (owner, 2026-10-01: "two stories in a round go in one
-    message, not two"), each with the post's own photo where it has one; `picture` (a card
-    drawn by tascreen/news_card.py) is optional and run.py no longer passes it (owner,
-    2026-10-20: a post without a photo goes without a picture). A lone pick goes
-    as its picture with its text as the caption; two or more go as one album whose first
-    picture carries the whole text (or each its own, when the whole is over Telegram's 1024).
-    A photo Telegram cannot fetch is replaced by a drawn one; with no picture at all the text
-    goes alone. Returns how many pictures went."""
-    def drawn(post: Post, pick_: dict) -> bytes | None:
-        if picture is None:
-            return None
-        try:
-            return picture(post, pick_)
-        except Exception as exc:  # noqa: BLE001 — a card never blocks the news
-            log.warning("news card for %s failed: %s", post.id, type(exc).__name__)
-            return None
-
+    message, not two"), each with the post's own photo where it has one (a post without a photo
+    goes without a picture: owner, 2026-10-20). A lone pick goes as its photo with its text as
+    the caption; two or more go as one album whose first photo carries the whole text (or each
+    its own, when the whole is over Telegram's 1024). Without a photo, or with one Telegram
+    cannot fetch, the text goes alone. Returns how many photos went."""
     texts = [item(post, pick_, with_image=True) for post, pick_ in picks]
+    photos = [(post.photo, text) for (post, _), text in zip(picks, texts) if post.photo and send_photo is not None]
     if len(picks) == 1:
-        (post, pick_), text = picks[0], texts[0]
-        if len(text) <= CAPTION_MAX:
-            if post.photo and send_photo is not None:
-                try:
-                    send_photo(post.photo, text)
-                    return 1
-                except ProviderError:
-                    pass                     # Telegram could not fetch it: a drawn one instead
-            png = drawn(post, pick_) if send_png is not None else None
-            if png is not None:
-                try:
-                    send_png(png, text)
-                    return 1
-                except ProviderError:
-                    pass
+        if photos and len(texts[0]) <= CAPTION_MAX:
+            try:
+                send_photo(*photos[0])
+                return 1
+            except ProviderError:
+                pass                         # Telegram could not fetch it
         send(message(picks))
         return 0
     whole = "\n\n".join(texts)
-    if send_album is not None:
-        def album(own_only: bool) -> list[tuple[bytes | str, str]] | None:
-            shots = []
-            for (post, pick_), text in zip(picks, texts):
-                shot = post.photo if post.photo and send_photo is not None and not own_only else drawn(post, pick_)
-                if shot is not None:
-                    shots.append((shot, text))
-            if not shots:
-                return None
-            if len(whole) <= CAPTION_MAX:
-                return [(shots[0][0], whole)] + [(shot, "") for shot, _ in shots[1:]]
-            if len(shots) == len(picks) and all(len(text) <= CAPTION_MAX for _, text in shots):
-                return shots
-            return None
-
-        first = album(own_only=False)
-        fetched = first is not None and any(isinstance(shot, str) for shot, _ in first)
-        for shots in [first] + ([album(own_only=True)] if fetched else []):
-            if not shots:
-                continue
-            try:
-                send_album(shots)
-                return len(shots)
-            except ProviderError:
-                continue                     # a photo Telegram could not fetch: drawn ones
+    if photos and len(whole) <= CAPTION_MAX:
+        photos = [(photos[0][0], whole)] + [(photo, "") for photo, _ in photos[1:]]
+    elif len(photos) < len(picks) or any(len(text) > CAPTION_MAX for text in texts):
+        photos = []
+    if photos and send_album is not None:
+        try:
+            send_album(photos)
+            return len(photos)
+        except ProviderError:
+            pass
     send(whole if len(whole) <= 4000 else message(picks))
     return 0
 
@@ -910,50 +481,21 @@ def _post_row(post: Post, added: int) -> dict:
 
 def _row_post(row: dict) -> Post:
     return Post(id=str(row["id"]), author=str(row["author"]), text=str(row["text"]), url=str(row["url"]),
-                created_at=str(row.get("created_at", "")), is_reply=False, photo=str(row.get("photo", "")))
+                created_at=str(row.get("created_at", "")), photo=str(row.get("photo", "")))
 
 
-def low_balance_message(usd: float, daily_read_cap: int) -> str:
-    days = int(usd / (daily_read_cap * USD_PER_POST))
-    return (f"💳 <b>היתרה לקריאת הציוצים נמוכה: נשארו {usd:.2f} דולר.</b>\n"
-            f"גם בקצב הכי גבוה ({daily_read_cap:,} ציוצים ביום) זה מספיק לעוד {days} ימים לפחות. "
-            f"כשהיתרה תיגמר, החדשות יפסיקו להגיע.\n"
-            f'<a href="{TOP_UP_URL}">להטענה</a>')
-
-
-def check_balance(source: XSource, balance: dict, stamp: int, send: Callable[[str], None], *,
-                  low_usd: float, daily_read_cap: int) -> tuple[dict, bool | None]:
-    """Once every BALANCE_EVERY_S: the reader's balance, and a warning below `low_usd`.
-    (the state's "balance" entry after it; True/False = low or not, None = not checked).
-    A failed check is tried again next run; the amount never reaches the public log."""
-    if low_usd <= 0 or stamp - int(balance.get("checked", 0)) < BALANCE_EVERY_S:
-        return balance, None
-    try:
-        usd = source.balance_usd()
-    except ProviderError:
-        return balance, None
-    if usd < low_usd:
-        send(low_balance_message(usd, daily_read_cap))
-    return {"checked": stamp}, usd < low_usd
-
-
-def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], Any], send: Callable[[str], None],
+def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any], send: Callable[[str], None],
              state_path: Path, now: datetime, min_importance: int, daily_read_cap: int,
              weekend_min_importance: int = 4,
              llm_daily_cap: int = 45, llm_min_interval_s: int = 1200,
-             max_per_round: int = 2, daily_max: int = 12, low_balance_usd: float = 0.0,
+             max_per_round: int = 2, daily_max: int = 12,
              holdings: list[str] | tuple = (), send_private: Callable[[str], None] | None = None,
              send_photo: Callable[[str, str], None] | None = None,
-             picture: Callable[[Post, dict], bytes | None] | None = None,
-             send_png: Callable[[bytes, str], None] | None = None,
-             send_album: Callable[[list[tuple[bytes | str, str]]], None] | None = None,
+             send_album: Callable[[list[tuple[str, str]]], None] | None = None,
              fetch: Callable[[str], tuple[str, bytes] | None] = fetch_image,
-             market_caps: dict[str, float] | None = None, earnings_min_cap: float = 0.0,
-             earnings_accounts: tuple | list = (),
              night_hours: tuple[str, str] | None = None, night_min_importance: int = 5,
              night_max_per_round: int = 1,
-             llm_evening_reserve: int = 0, call_after_s: int = 0,
-             first_lookback_s: int = 900, with_replies: bool = False) -> dict[str, Any]:
+             llm_evening_reserve: int = 0, first_lookback_s: int = 900) -> dict[str, Any]:
     """Read, pick, send, remember. Returns counts only (safe for the public log).
 
     Posts are read every run, but Claude is asked at most every `llm_min_interval_s`
@@ -972,17 +514,12 @@ def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], 
     if model.get("day") != day:
         model = {"day": day, "calls": 0, "last": model.get("last", 0), "paused_until": model.get("paused_until", 0)}
     budget = state.get("budget") if isinstance(state.get("budget"), dict) else {}
-    balance = state.get("balance") if isinstance(state.get("balance"), dict) else {}
     summary: dict[str, Any] = {"accounts": len(accounts), "read": 0, "new": 0, "waiting": 0,
                                "judged": 0, "sent": 0, "rejected": 0, "calls": 0,
                                "claude_today": model["calls"]}
     if not accounts:
         summary["status"] = "no accounts"
         return summary
-    balance, low = check_balance(source, balance, stamp, send, low_usd=low_balance_usd,
-                                 daily_read_cap=daily_read_cap)
-    if low is not None:
-        summary["balance_low"] = low
     seen = list(state.get("seen") or [])
     pending = [r for r in state.get("pending") or []
                if isinstance(r, dict) and stamp - int(r.get("added", 0)) <= PENDING_MAX_AGE_S]
@@ -997,7 +534,7 @@ def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], 
     read_failures, read_alerted = int(state.get("read_failures") or 0), bool(state.get("read_alerted"))
     if reads["posts"] < daily_read_cap:
         try:
-            posts = source.new_posts(accounts, since - OVERLAP_S, with_replies=with_replies)
+            posts = source.new_posts(accounts, since - OVERLAP_S)
         except ProviderError as exc:          # 2026-10-29: two runs died on one failed pass
             summary["read_error"] = type(exc).__name__
             read_failed, posts = True, []
@@ -1027,7 +564,6 @@ def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], 
     # owner, 2026-11-03: the cap ran out at 20:09 UTC on 2026-11-02, as the evening's earnings came
     # out; `llm_evening_reserve` calls are kept for after the close
     cap_now = llm_daily_cap - (llm_evening_reserve if before_close(now) else 0)
-    calls = [c for c in state.get("calls") or [] if isinstance(c, dict) and stamp - int(c.get("since", 0)) <= CALL_LOOKBACK_MAX_S]
     due = (pending and model["calls"] < cap_now and stamp >= int(model.get("paused_until", 0))
            and stamp - int(model.get("last", 0)) >= llm_min_interval_s)
     if due:
@@ -1074,26 +610,6 @@ def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], 
                                    "analysis_he": k["analysis_he"], "sources": [a for a, _ in k["sources"]],
                                    "headline_he": k.get("headline_he", ""), "topic": k.get("topic", ""),
                                    "sent": p.id in chosen} for p, k in every])[-DAY_LOG_MAX:]
-        if picks and market_caps and earnings_min_cap > 0 and send_photo is not None:
-            try:                             # a large company's results: never blocks the news
-                got = earnings_visuals(picks, source, llm, caps=market_caps, min_cap=earnings_min_cap,
-                                       stamp=stamp, preferred=earnings_accounts, fetch=fetch)
-                model["calls"] += got["calls"]
-                reads["posts"] += got["read"]
-                summary.update({f"earnings_{k}": v for k, v in got.items() if v})
-            except UsageLimit:
-                model["paused_until"] = stamp + LIMIT_PAUSE_S
-            except ProviderError as exc:
-                summary["earnings_error"] = type(exc).__name__
-            # the breakdown picture replaces the post's own photo
-            picks = [(replace(p, photo=k["earnings_photo"]) if k.get("earnings_photo") else p, k) for p, k in picks]
-            if call_after_s > 0:               # the investor call's summary, `call_after_s` later
-                known = {c["ticker"] for c in calls}
-                for _p, k in picks:
-                    ticker = (k.get("earnings_of") or "").split(".")[0]
-                    if ticker and ticker not in known and market_caps.get(k.get("earnings_of") or "", 0.0) >= earnings_min_cap:
-                        calls.append({"ticker": ticker, "since": stamp - 3600, "due": stamp + call_after_s})
-                        known.add(ticker)
         if send_photo is not None and any(p.photo for p, _ in picks):
             try:                             # a second look, at the pictures: never blocks the news
                 summary["explained"] = explain_images(picks, llm, fetch)
@@ -1109,35 +625,18 @@ def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], 
             except ProviderError as exc:     # 2026-10-28: "bot was blocked by the user" (403)
                 summary["private_error"] = type(exc).__name__
         if picks:                            # a failed send raises: the state is not saved, the next pass retries
-            summary["photos"] = deliver(picks, send, send_photo, picture=picture, send_png=send_png,
-                                        send_album=send_album)
+            summary["photos"] = deliver(picks, send, send_photo, send_album=send_album)
             sent_recent += [{"at": stamp, "author": p.author, "summary_he": k["summary_he"],
                              "headline_he": k.get("headline_he", ""),
                              "topic": k.get("topic", "")} for p, k in picks]
         summary["sent"] = len(picks)
     elif pending and model["calls"] >= cap_now:
         status = "claude daily cap" if model["calls"] >= llm_daily_cap else "claude kept for the evening"
-    ready = [c for c in calls if stamp >= int(c["due"])]
-    if ready and model["calls"] < llm_daily_cap and stamp >= int(model.get("paused_until", 0)):
-        call = ready[0]                       # one a pass: the cap is shared
-        calls = [c for c in calls if c is not call]
-        try:
-            got = call_summary(call["ticker"], source, llm_factory(), since=int(call["since"]),
-                               preferred=earnings_accounts)
-            model["calls"] += 1
-            if got is not None:
-                send(call_message(got))
-                summary["call_summaries"] = 1
-        except UsageLimit:
-            model["paused_until"] = stamp + LIMIT_PAUSE_S
-            calls.append(call)                # tried again after the pause
-        except ProviderError as exc:
-            summary["call_error"] = type(exc).__name__
     summary["waiting"] = len(pending)
     summary["claude_today"] = model["calls"]
     save_state(state_path, {"since": since, "seen": seen, "pending": pending, "reads": reads, "llm": model,
-                            "budget": budget, "balance": balance, "sent_recent": sent_recent[-SENT_RECENT_KEPT:],
-                            "recent": recent, "day_log": day_log, "calls": calls,
+                            "budget": budget, "sent_recent": sent_recent[-SENT_RECENT_KEPT:],
+                            "recent": recent, "day_log": day_log,
                             "read_failures": read_failures, "read_alerted": read_alerted})
     summary["status"] = status
     return summary

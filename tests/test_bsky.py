@@ -8,8 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from tascreen import bsky, xnews
-from tascreen.config import XNewsSettings
-from tascreen.errors import ConfigError, ProviderError
+from tascreen.errors import ProviderError
 from tascreen.llm import SyntheticLLM
 
 NOW = datetime(2026, 1, 5, 15, 0, tzinfo=timezone.utc)
@@ -92,18 +91,6 @@ def test_one_account_down_is_skipped_but_all_down_fails_the_pass():
     assert source.failed == ["b.example.com"]
     with pytest.raises(ProviderError, match="every account failed"):
         bsky.BlueskySource(get=Feeds({}, broken={"b.example.com"})).new_posts(["b.example.com"], since)
-    with pytest.raises(ProviderError):
-        bsky.BlueskySource().search_page("$ZQX")                           # no search on Bluesky
-
-
-def test_the_settings_take_a_source_and_bluesky_handles():
-    cfg = XNewsSettings(source="bluesky", bluesky_accounts=["Reuters.com", "@name.bsky.social", "reuters.com"])
-    assert cfg.bluesky_accounts == ("reuters.com", "name.bsky.social")
-    assert XNewsSettings().source == "bluesky"
-    with pytest.raises(ConfigError):
-        XNewsSettings(source="mastodon")
-    with pytest.raises(ConfigError):
-        XNewsSettings(bluesky_accounts=["not a handle"])
 
 
 def test_a_news_round_reads_bluesky_and_sends_the_pick(tmp_path):

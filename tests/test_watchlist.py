@@ -55,12 +55,11 @@ def test_the_kept_list_is_used_only_for_its_id(tmp_path):
 def test_news_about_a_holding_the_group_did_not_get_goes_to_the_private_chat(tmp_path):
     from test_xnews import FakeReader, picker, row, run as run_news
 
-    page = {"tweets": [row("1", text="$AAA raises guidance"), row("2", author="Desk2", text="Market wrap")],
-            "has_next_page": False}
+    posts = [row("1", text="$AAA raises guidance"), row("2", author="Desk2", text="Market wrap")]
     llm = picker({"post_id": "1", "importance": 3, "summary_he": "AAA העלתה תחזית", "analysis_he": ""},
                  {"post_id": "2", "importance": 4, "summary_he": "סיכום השוק", "analysis_he": ""})
     group, private = [], []
-    summary, _ = run_news(tmp_path, FakeReader(page), llm, group, min_importance=4, holdings=["AAA"],
+    summary, _ = run_news(tmp_path, FakeReader(posts), llm, group, min_importance=4, holdings=["AAA"],
                           send_private=private.append)
     assert summary["sent"] == 1 and "AAA" not in group[0]
     assert len(private) == 1 and private[0].startswith(watchlist.NEWS_HEAD) and "AAA העלתה תחזית" in private[0]

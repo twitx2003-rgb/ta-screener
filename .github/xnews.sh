@@ -5,7 +5,8 @@
 #
 #   bash .github/xnews.sh restore   the branch into ./xnews-state, its state.json into data/xnews
 #   bash .github/xnews.sh keep      commit this run's state.json and push it
-#   bash .github/xnews.sh bars      the stored bars into data/bars (the news pictures' charts)
+#   bash .github/xnews.sh bars      the stored bars and the companies' names and market caps
+#                                   (Sunday's earnings calendar, the daily deck)
 #
 # Needs STATE_REPO and STATE_REPO_TOKEN, like analyst.sh.
 set -euo pipefail
@@ -48,9 +49,9 @@ bars)
     tmp="${RUNNER_TEMP:-/tmp}"
     if gh release download bars --repo "$STATE_REPO" --pattern bars.tar.zst --dir "$tmp" --clobber > /dev/null 2>&1 \
             && mkdir -p data && tar --zstd -xf "$tmp/bars.tar.zst" -C data; then
-        echo "bars: $(find data/bars -name '*.parquet' | wc -l) files; universe: $(ls data/universe 2> /dev/null | tail -n 1 || echo none) (market caps for the earnings pictures)"
+        echo "bars: $(find data/bars -name '*.parquet' | wc -l) files; universe: $(ls data/universe 2> /dev/null | tail -n 1 || echo none)"
     else
-        echo "bars: not downloaded (the news pictures go without a chart)"
+        echo "bars: not downloaded"
     fi
     ;;
 *)

@@ -78,9 +78,8 @@ git push origin HEAD:main                             # ...first to a branch, an
 .venv\Scripts\python.exe run.py --backfill-needed    # yes/no: rules changed since the backfill (backfill.yml)
 .venv\Scripts\python.exe run.py --analyze NVDA --no-llm    # facts, chart, Pine Script -> logs/analyses/
 .venv\Scripts\python.exe run.py --analyze NVDA --telegram  # + Hebrew text, sent to the bot (normal terminal only)
-.venv\Scripts\python.exe run.py --setup-x              # save the twitterapi.io key (asked for, never shown)
-.venv\Scripts\python.exe run.py --x-discover Reuters   # real answer's keys: confirm xnews.py fields
-.venv\Scripts\python.exe run.py --xnews                # one X news pass -> Telegram (normal terminal only)
+.venv\Scripts\python.exe run.py --x-latest 60          # the news accounts' posts of the last hour (no Claude, no Telegram)
+.venv\Scripts\python.exe run.py --xnews                # one news pass -> Telegram (normal terminal only)
 ```
 
 For a long run from a Claude Code session, start a detached process: the tool kills
@@ -143,10 +142,10 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
     `tascreen/premarket.py`, with the market explainer `tascreen/explain.py`), then breakout
     crossings and sharp index moves during the session (Telegram);
   - `xnews.yml`: one looping run (5.5 h, then it dispatches its continuation; GitHub cron is
-    unreliable): news every 10 min 04-24 UTC (20 on weekends; since 2026-12-22 from Bluesky's
-    free public API, `tascreen/bsky.py`, `xnews.source`: twitterapi.io, the paid X reader, shut
-    down for good on 2026-12-19 with HTTP 410, and three days passed with no news), `--ensure-live`
-    starts live.yml if it is missing, and `--ensure-nightly` starts run.yml when no run since
+    unreliable): news every 10 min 04-24 UTC (20 on weekends), read from the accounts'
+    Bluesky posts (`tascreen/bsky.py`: free, no key; until 2026-12-19 it was X through
+    twitterapi.io, a paid reader that shut down for good, and three days passed with no news).
+    `--ensure-live` starts live.yml if it is missing, and `--ensure-nightly` starts run.yml when no run since
     the close succeeded (16:30-07:00 New York, at most 3 failures; 2026-10-07) (`tascreen/xnews.py`;
     own group `xnews`, seen ids on the state repo's `xnews` branch);
   - `analyst.yml`: one analysis on request (the Telegram bot dispatches it);
@@ -178,7 +177,7 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   backup branch over main while no run uses the state.
 - GitHub turns a public repository's schedules off after 60 days without activity; the news loop
   turns them on again every Sunday (`--keep-schedules`).
-- Secrets: X_API_KEY (twitterapi.io, gone since 2026-12-19; unused while `xnews.source` is bluesky), STATE_REPO_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, VERCEL_TOKEN, TELEGRAM_BOT_TOKEN,
+- Secrets: STATE_REPO_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, VERCEL_TOKEN, TELEGRAM_BOT_TOKEN,
   TELEGRAM_CHAT_ID, GH_DISPATCH_TOKEN. Never print them.
 - This repo's Actions logs are public: print counts, dates and error class names only;
   everything else goes to the state repo. Workflow inputs go through `env:`, never
@@ -316,17 +315,12 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   the module): per unit of risk about the same as the strict ones, the smaller loosened ones far
   less; neither made money from about February 2026, and the group's note says so.
 - Earnings (owner, 2026-11-03: "I did not get the results' breakdown and the investor call"):
-  2026-11-02's Claude cap (45) ran out at 20:09 UTC as the evening's reports came out (Palantir's
-  among them), and the waiting posts aged out. Now the cap is 60 with 15 kept for after the close
-  (`xnews.claude_evening_reserve`, `xnews.before_close`); the breakdown picture's floor is $200B
-  (every stock on the owner's list, without telling the group which); a report's story schedules
-  the investor call's summary two hours later (`xnews.call_summary`, agents/earnings-call-summarizer.md:
-  one X search, one Claude call, every number checked against the posts); `run.py --earnings-now
-  TICKER` (xnews.yml input `earnings_now`, own concurrency group) does one report now.
-- X news pictures (owner, 2026-10-10): every story goes with a picture: the post's photo, else a
-  drawn card (`news_card.py`: the digest's design, with the named stock's three months of candles;
-  `xnews.yml` downloads the bars). Two or more stories in a round: one album, the whole text on the
-  first picture.
+  the news's Claude cap is 60 a day, and 15 of them are kept for after the close, when the
+  reports come out (`xnews.claude_evening_reserve`, `xnews.before_close`). The picture that broke
+  a quarter down and the investor call's summary were searches on X and went with its reader
+  (2026-12-19; the code is in commit 13b9f57). Not replaced yet.
+- News pictures (owner, 2026-10-20): the post's own photo, and none for a post without one. Two or
+  more stories in a round: one album, the whole text on the first picture.
 - TradingView's call limit (found 2026-10-09 in the runners' HTTP log; nights of 10-07 and
   10-08 lost): every MCP answer carries `x-ratelimit-limit: 20` per server (about three behind
   the balancer, so about 60 calls a minute); past it, HTTP 429 with `retry-after: 60`. The SDK

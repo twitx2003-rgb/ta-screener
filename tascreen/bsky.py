@@ -13,10 +13,8 @@ cdn.bsky.app), a link card ("app.bsky.embed.external#view": `external.uri`, `tit
 of the two). Checked live on 2026-12-22: Reuters, Bloomberg, CNBC, the WSJ, the FT, AP and
 MarketWatch post there dozens of times a day, all of them verified accounts.
 
-`BlueskySource` has the X reader's shape (`new_posts`, `calls`), so tascreen/xnews.py
-reads, judges and sends exactly as before. It has no search: the earnings pictures and the
-investor-call summaries (X searches) are off while it is the source. One account that
-fails is skipped; only when every account fails does the pass count as failed.
+One account that fails is skipped; only when every account fails does the pass of the news
+desk (tascreen/xnews.py) count as failed. There is no search: that needs an account.
 """
 from __future__ import annotations
 
@@ -104,13 +102,11 @@ def to_post(item: dict):
     url = link if link.startswith("https://") else f"https://bsky.app/profile/{handle}/post/{rkey}"
     return Post(id=f"bsky:{handle}/{rkey}", author=handle, text=text, url=url,
                 created_at=str(post.get("indexedAt") or record.get("createdAt") or ""),
-                is_reply=False, photo=_photo(post.get("embed")))
+                photo=_photo(post.get("embed")))
 
 
 class BlueskySource:
-    """Reads chosen Bluesky accounts like tascreen/xnews.py's XSource reads X accounts."""
-
-    searchable = False            # no search: no earnings pictures, no investor-call summaries
+    """Reads the chosen accounts' new posts."""
 
     def __init__(self, *, get: Callable[[str], dict] | None = None):
         self._get = get or self._http
@@ -152,7 +148,7 @@ class BlueskySource:
                 break
         return posts
 
-    def new_posts(self, accounts: list[str], since: int, *, with_replies: bool = False) -> list:
+    def new_posts(self, accounts: list[str], since: int) -> list:
         """Posts by these accounts indexed since the Unix time `since`, oldest first."""
         found, self.failed = {}, []
         for handle in accounts:
@@ -165,9 +161,3 @@ class BlueskySource:
         if accounts and len(self.failed) == len(accounts):
             raise ProviderError(f"Bluesky: every account failed ({len(accounts)})")
         return sorted(found.values(), key=lambda p: (p.created_at, p.id))
-
-    def search_page(self, query: str, cursor: str = "") -> dict:
-        raise ProviderError("Bluesky source: no search")
-
-    def balance_usd(self) -> float:
-        raise ProviderError("Bluesky source: free, no balance")

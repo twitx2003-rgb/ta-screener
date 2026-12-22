@@ -78,11 +78,6 @@ rounds: when a story in `already_sent` has a topic and this post continues it, c
 key exactly. A different event gets a different key even about the same company
 ("zqx-q3-results" is not "zqx-ceo-exit").
 
-Then `earnings_of`: when the post reports a US company's own quarterly or annual results
-just released (revenue, EPS, guidance in its earnings report), the company's ticker in
-capitals as traded ("ZQX", a class as "BRK.B"); otherwise "". Not for previews, estimates
-before the report, or another company's comment on them.
-
 Hebrew news style for `summary_he`: write it the way an Israeli news desk writes a flash.
 - Who did what: the actor first, then the verb, the number and, in a short clause, the
   cause. Present tense ("זנטריקה מודיעה", "המניה צונחת"); past tense only for a finished
