@@ -153,6 +153,10 @@ alerts:
   premarket: true
   premarket_min_pct: 4
   premarket_min_volume: 300000   # owner, 2026-09-28: at least 300,000 shares before the open
+  # What became of the stocks that were sent (owner, 2026-12-22; tascreen/followup.py): every
+  # evening the ones that reached their exit or their target, and after the week's last session
+  # what everything sent in four weeks made against the S&P 500
+  followup: true
 
 xnews:
   # Breaking Wall Street news from X (owner's request, 2026-09-27): every 10 minutes

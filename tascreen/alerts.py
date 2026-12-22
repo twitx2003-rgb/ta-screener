@@ -210,6 +210,11 @@ def list_place() -> str:
     return "של הבוט" if _own_data else "בטריידינגוויו"
 
 
+def delay_note() -> str:
+    """How old the session's prices are. Our own source holds back the latest quarter of an hour."""
+    return "המחירים באיחור של כרבע שעה." if _own_data else "מחירי TradingView עשויים להיות מעוכבים."
+
+
 def _link(symbol: str) -> str:
     """The ticker, linked to its chart (the site was removed, 2026-09-27)."""
     plain = symbol.split(":")[-1]
@@ -526,7 +531,7 @@ def watch_started_message(near: int, far: int, cfg: AlertsSettings) -> str:
 def live_message(found: list[dict[str, Any]], at: datetime, market_tz: str,
                  news: dict[str, dict] | None = None) -> str:
     head = [f"<b>⚡ פריצה תוך כדי מסחר · {at.astimezone(ZoneInfo(market_tz)):%H:%M} {NY_TIME}</b>",
-            "לא סופי עד הסגירה. מחירי TradingView עשויים להיות מעוכבים.", ""]
+            f"לא סופי עד הסגירה. {delay_note()}", ""]
     tail = ["", f"<i>{html.escape('לא ייעוץ השקעות. פריצה מאושרת רק בסגירה.')}</i>"]
     items: list[str] = []
     for n, c in enumerate(found, 1):
@@ -683,7 +688,7 @@ def crossing_caption(c: dict[str, Any], at: datetime, market_tz: str,
     news = news_line(headline)
     if news and len("\n".join(lines + [news])) < CAPTION_LIMIT - 80:
         lines.append(news)
-    lines.append(f"<i>{html.escape('לא סופי עד הסגירה. לא ייעוץ השקעות.')}</i>")
+    lines.append(f"<i>{html.escape(f'לא סופי עד הסגירה. {delay_note()} לא ייעוץ השקעות.')}</i>")
     return "\n".join(lines)
 
 

@@ -154,7 +154,7 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
     No TradingView call (a second sign-in beside the watch could break its token); 10 a day;
     the question is never printed;
   - the evening report is the research team's (`tascreen/research.py`, `--research-dry` to try;
-    weekly review on Saturday runs); if it fails, the regular report goes with a note;
+    its weekly review joins the week's summary); if it fails, the regular report goes with a note;
   - `backfill.yml`: Saturdays 08:00 UTC, when the pattern rules changed;
   - `eval.yml`: an analyst evaluation round (outside the `state` group).
 - State: the PRIVATE repo `twitx2003-rgb/ta-screener-state` (TradingView sign-in, data
@@ -282,6 +282,12 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   night without one says so in a line. Three patterns whose stocks did worse than the average stock
   are not sent anywhere (`alerts.skip_patterns`, the same in `setups_list.exclude_patterns`); the
   scan and the ledger go on following them.
+- Follow-up (owner, 2026-12-22, `tascreen/followup.py`): every evening, in the group, the stocks
+  that closed under the exit their message named or reached their target (each once; a stock sent
+  again is held to its newest levels), and after the week's last session a summary of what
+  everything sent in four weeks made against the S&P 500 over the same days (a stock once a kind,
+  from its first sending: the research team picks the same stock evening after evening). The
+  research team's weekly review goes in the same message. Record: data/followup.json.
 - Popular stocks (owner, 2026-11-18: "more stocks each time, and more popular ones"): after the
   first nights about 3 opportunities a night went out, about 1 of them big; most big stocks fail
   the strict filter. Now a stock worth `flow.popular_min_cap` ($50B) or more in the trend template

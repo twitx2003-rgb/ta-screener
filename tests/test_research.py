@@ -162,10 +162,8 @@ def test_the_weekly_review_learns_from_outcomes(tmp_path):
     coach = SyntheticLLM(lambda s, u, sc: {"lessons": ["Prefer breakouts over verge picks [1 of 1]"],
                                            "summary_he": "הבחירות עדיין מעטות."})
     now = datetime(2026, 1, 10, 6, 0, tzinfo=timezone.utc)
-    assert research.weekly_due(store, now)
     review = research.weekly_review(store, coach, now)
     assert review["lessons"] == 1 and research.read_lessons(store).startswith("- Prefer breakouts")
-    assert not research.weekly_due(store, now)
     text = research.weekly_message(review)
     assert text.startswith("📚 <b>סיכום שבועי של צוות המחקר</b>") and "הבחירות עדיין מעטות." in text
 

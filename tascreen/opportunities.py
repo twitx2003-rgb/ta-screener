@@ -148,7 +148,7 @@ def choose(found: list[dict], *, skip: set[str], per_night: int, per_industry: i
 def saved(o: dict[str, Any]) -> dict[str, Any]:
     """What the night's record keeps of one (data/alerts/<day>.json, the private state repo)."""
     return {"n": o["n"], "average": round(o["average"], 4), "atr": round(o["atr"], 4),
-            "stop": round(o["stop"], 4), "rs": o["rs"]}
+            "stop": round(o["stop"], 4), "rs": o["rs"], "close": round(o["close"], 4)}
 
 
 # ------------------------------------------------------------------ the message

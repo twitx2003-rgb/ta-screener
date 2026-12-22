@@ -545,9 +545,14 @@ def record_picks(store: Store, day: date, result: dict[str, Any]) -> None:
     rows = [r for r in read_picks(store) if r.get("day") != day.isoformat()]
     for p in result["picks"]:
         c = p["candidate"]
+        cancel = c.get("invalidation")
+        if not _finite(cancel) and c.get("record"):
+            cancel = alerts.invalidation(c["record"], store.read_bars(c["symbol"]))
         rows.append({"day": day.isoformat(), "symbol": c["symbol"], "pattern": c["pattern"], "kind": c["kind"],
                      "key": detection_key(c["record"]) if c.get("record") else None,
                      "start": str((c.get("record") or {}).get("start", ""))[:10],
+                     # what the follow-up holds it to (tascreen/followup.py)
+                     "close": _num(c.get("close"), 4), "target": _num(c.get("target"), 4), "exit": _num(cancel, 4),
                      "conviction": p["conviction"], "scores": p["scores"], "why_he": p["why_he"]})
     _write_json(research_dir(store) / "picks.json", rows)
 
@@ -565,14 +570,6 @@ def outcomes_of(picks: list[dict], ledger: pd.DataFrame | None) -> list[dict]:
                 outcome = str(rows.iloc[-1]["outcome"])
         out.append({**p, "outcome": outcome})
     return out
-
-
-def weekly_due(store: Store, now: datetime) -> bool:
-    try:
-        last = json.loads((research_dir(store) / "weekly.json").read_text(encoding="utf-8"))["at"]
-        return now - datetime.fromisoformat(last) >= timedelta(days=6, hours=12)
-    except (OSError, ValueError, KeyError):
-        return True
 
 
 def weekly_review(store: Store, llm, now: datetime, *, weeks: int = 12) -> dict[str, Any]:

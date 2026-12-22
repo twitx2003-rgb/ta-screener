@@ -259,6 +259,9 @@ class AlertsSettings:
     premarket: bool = True
     premarket_min_pct: float = 4.0
     premarket_min_volume: float = 300000.0
+    # What became of the stocks the group was sent (tascreen/followup.py; owner, 2026-12-22): the
+    # ones that reached their exit or target, every evening, and a week's summary against the index
+    followup: bool = True
 
     def __post_init__(self):
         for name in ("verge_pct", "watch_pct", "live_interval_minutes", "premarket_min_pct",

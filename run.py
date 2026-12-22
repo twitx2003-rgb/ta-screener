@@ -746,12 +746,14 @@ def ci_tick(settings, limit: int | None, max_minutes: float | None) -> int:
         step("alerts", lambda: _evening_alerts(settings, store, target))
     if settings.flow.enabled and settings.flow.opportunities:
         step("opportunities", lambda: _opportunities(settings, store, target))
+    if settings.alerts.enabled and settings.alerts.followup:
+        step("followup", lambda: _followup(settings, store, target))
     if settings.setups_list.enabled:
         step("setups_list", lambda: _setups_list(settings, store, target))
         if settings.setups_list.coach:
             step("setups_coach", lambda: _setups_coach(settings, store, target))
-    if settings.research.enabled:
-        step("research_weekly", lambda: _research_weekly(settings, store))
+    if settings.alerts.enabled and settings.alerts.followup:
+        step("weekly", lambda: _weekly_summary(settings, store, target))
     step("market", lambda: _market_snapshot(settings, store, target))
     if settings.prices.source == "auto":
         # last, and never a reason to fail the night: nothing of it is sent
@@ -1555,31 +1557,61 @@ def _research_runner(settings, store, view):
     return run
 
 
-def _research_weekly(settings, store) -> dict:
-    """Once a week (from Saturday's runs): the coach reviews the picks, rewrites the
-    lessons, and the owner gets the track record. Counts only in the return."""
-    from datetime import datetime, timezone
+def _followup(settings, store, target) -> dict:
+    """The sent stocks that closed under their exit or reached their target (tascreen/followup.py),
+    to the group, once a session. Counts only in the return."""
+    from tascreen import followup, notify
+    from tascreen.patterns.rules import load_rules
+    from tascreen.tv.mcp_client import push_token_file
 
-    from tascreen import notify, research
-    from tascreen.llm import ClaudeCodeLLM
-
-    now = datetime.now(timezone.utc)
-    if now.weekday() != 5 or not research.weekly_due(store, now):
-        return {"status": "not due"}
-    if not research.read_picks(store):
-        return {"status": "no picks yet"}
     bot = notify.from_environment()
     if bot is None:
         return {"status": "telegram not configured"}
+    names = {key: rules.name_he for key, rules in load_rules().chart.items()}
+    return followup.run_notice(store, target, bot, names, push_token_file)
+
+
+def _weekly_summary(settings, store, target) -> dict:
+    """After the week's last session, once, to the group: what everything sent in four weeks made
+    against the index (tascreen/followup.py), and with it the research team's review of its own
+    picks, whose coach rewrites the lessons. Counts only in the return."""
+    from datetime import datetime, timezone
+
+    from tascreen import alerts, followup, notify, research
+    from tascreen.llm import ClaudeCodeLLM
+    from tascreen.market_hours import next_sessions
+    from tascreen.tv.mcp_client import push_token_file
+
+    if next_sessions(target, 1)[0].isocalendar()[1] == target.isocalendar()[1]:
+        return {"status": "not due"}
+    if followup.read(store.root).get("weekly") == target.isoformat():
+        return {"status": "already sent"}
+    if not alerts.read_sent(store, target).get("evening"):
+        return {"status": "waiting for the evening report"}
+    bot = notify.from_environment()
+    if bot is None:
+        return {"status": "telegram not configured"}
+    items = followup.followed(store, target)
+    table = followup.results(items, store.read_bars(settings.flow.benchmark))
+    blocks = [followup.weekly_message(target, items, table)] if table else []
+    out: dict = {"status": "sent", "followed": len(items)}
     cfg = settings.research
-    try:
-        review = research.weekly_review(store, ClaudeCodeLLM(model=cfg.model, effort=cfg.effort,
-                                                             timeout_s=cfg.timeout_s), now)
-    except ScreenerError as exc:
-        log.error("weekly research review failed: %s", exc)
-        return {"status": "failed", "error": type(exc).__name__}
-    bot.send(research.weekly_message(review), html=True)
-    return {"status": "sent", **review["counts"], "lessons": review["lessons"]}
+    if cfg.enabled and research.read_picks(store):
+        try:
+            review = research.weekly_review(store, ClaudeCodeLLM(model=cfg.model, effort=cfg.effort,
+                                                                 timeout_s=cfg.timeout_s), datetime.now(timezone.utc))
+            blocks.append(research.weekly_message(review))
+            out.update(review["counts"], lessons=review["lessons"])
+        except ScreenerError as exc:                       # the results go out without it
+            log.error("weekly research review failed: %s", exc)
+            out["review_error"] = type(exc).__name__
+    if not blocks:
+        return {**out, "status": "nothing to sum up"}
+    for message in alerts._pack(blocks):
+        bot.send(message, html=True)
+    followup.write(store.root, {**followup.read(store.root), "weekly": target.isoformat()})
+    push_token_file(followup.path(store.root), "weekly summary sent")
+    return out
 
 
 def research_dry(settings) -> int:
