@@ -14,6 +14,10 @@ Companies listed since are not among them. With FINNHUB_API_KEY, stocks on Nasda
 public symbol directory that we do not know are looked up at Finnhub (free: 60 calls a minute),
 `LOOKUPS` a run, each remembered. Only a cap reported in US dollars is used: for a foreign
 company's receipts Finnhub reports the home currency, and a guess would be wrong by a factor.
+
+The day of each company's next report (`next_earnings`) was TradingView's too. The coming
+REPORT_DAYS are read from Finnhub's calendar every night, and a day that has passed is cleared
+(2026-12-22: the carried days stood still, and the night's research counts the days to a report).
 """
 from __future__ import annotations
 
@@ -37,6 +41,7 @@ from .sources import NY, Source, ny_day
 log = logging.getLogger(__name__)
 
 LOOKUPS = 600                   # Finnhub calls a refresh (about 11 minutes)
+REPORT_DAYS = 14                # how far ahead the next report's day is asked for every night
 LOOKUP_AGAIN_DAYS = 90          # a small company is looked at again after this long
 MIN_KEPT_SHARE = 0.7            # a refresh that loses more of the universe than this is refused
 DIRECTORY = "https://www.nasdaqtrader.com/dynamic/symdir/"
@@ -113,6 +118,7 @@ def directory(get: Callable[[str], str] = _text, *, funds: bool = False) -> dict
 
 class Finnhub:
     PROFILE = "https://finnhub.io/api/v1/stock/profile2"
+    CALENDAR = "https://finnhub.io/api/v1/calendar/earnings"
 
     def __init__(self, key: str, http: Http | None = None):
         self.http = http or Http("finnhub", spacing_s=1.1, headers={"X-Finnhub-Token": key})
@@ -128,6 +134,35 @@ class Finnhub:
             return None
         return {"cap": cap, "industry": str(answer.get("finnhubIndustry") or ""),
                 "name": str(answer.get("name") or "")} if cap > 0 else None
+
+
+    def reports(self, day: date) -> list[dict[str, str]]:
+        """The companies that report on `day`: [{"ticker", "when"}], "bmo" before the open, "amc"
+        after the close, "" unknown. A day at a time: one answer holds 1,500 rows at most, fewer
+        than a busy week has."""
+        answer = self.http.json(self.CALENDAR, {"from": day.isoformat(), "to": day.isoformat()})
+        rows = answer.get("earningsCalendar") if isinstance(answer, dict) else None
+        if not isinstance(rows, list):
+            raise ProviderError("finnhub: the earnings calendar has another shape")
+        return [{"ticker": str(r["symbol"]), "when": str(r.get("hour") or "")} for r in rows
+                if r.get("symbol") and r.get("date") == day.isoformat()]
+
+
+def next_reports(rows: pd.DataFrame, finnhub: Finnhub | None, today: date) -> pd.DataFrame:
+    """`rows` with `next_earnings` as known tonight (after the close of `today`)."""
+    found: dict[str, str] = {}
+    if finnhub is not None:
+        try:
+            for day in (today + timedelta(days=i) for i in range(REPORT_DAYS)):
+                if day.weekday() < 5:
+                    for r in finnhub.reports(day):
+                        if day > today or r["when"] == "amc":      # this morning's is behind us
+                            found.setdefault(r["ticker"], day.isoformat())
+        except ProviderError as exc:
+            log.warning("the days of the reports were not refreshed: %s", type(exc).__name__)
+    saved = [str(d)[:10] if d is not None and d == d and str(d)[:10] >= today.isoformat() else None
+             for d in rows["next_earnings"]]
+    return rows.assign(next_earnings=[found.get(s.split(":")[-1], d) for s, d in zip(rows["symbol"], saved)])
 
 
 def _seen_path(root: Path) -> Path:
@@ -190,7 +225,8 @@ def refresh(store: Store, source: Source, floor: float, *, drop_exchanges=(), dr
     before = 0 if previous is None else int((previous[1]["market_cap"] >= floor).sum())
     if len(kept) < MIN_KEPT_SHARE * before:
         raise ProviderError(f"universe refresh refused: {len(kept)} stocks over the floor, {before} before")
-    frame = kept.reindex(columns=list(UNIVERSE.columns)).reset_index(drop=True)
+    kept = next_reports(kept.reindex(columns=list(UNIVERSE.columns)), finnhub, today)
+    frame = kept.reset_index(drop=True)
     old = set() if previous is None else set(previous[1].loc[previous[1]["market_cap"] >= floor, "symbol"])
     summary = {"fetched_at": now.isoformat(timespec="seconds"), "source": source.name, "min_market_cap": floor,
                "known": int(len(rows)), "with_prices": int(len(carried)), "kept": int(len(frame)),

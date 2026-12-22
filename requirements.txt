@@ -7,9 +7,7 @@ pyarrow>=16
 numpy>=2
 PyYAML>=6
 tzdata
-# The weekly earnings calendar (tascreen/earnings_week.py): Nasdaq answers requests'
-# client and refuses httpx/urllib with 403.
-requests>=2.31
+requests>=2.31            # the daily deck's page (tascreen/deck_teaser.py)
 pytest>=8
 # The website (fastapi, jinja2) was removed on 2026-09-27. The MCP client tests run a
 # small starlette/uvicorn server; both come with mcp.

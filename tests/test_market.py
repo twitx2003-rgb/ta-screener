@@ -490,6 +490,8 @@ def test_new_listings_only_in_dollars_and_each_looked_up_once(tmp_path):
 
     def opener(url, headers):
         assert headers["X-Finnhub-Token"] == "K" and "K" not in url
+        if "calendar" in url:
+            return b'{"earningsCalendar": []}'
         asked.append(url.split("symbol=")[1])
         return json.dumps(answers[asked[-1]]).encode()
 
@@ -502,6 +504,34 @@ def test_new_listings_only_in_dollars_and_each_looked_up_once(tmp_path):
     assert set(frame["symbol"]) == {"NYSE:BIG", "NASDAQ:IPO"}
     companies.refresh(store, source, 5e9, finnhub=finnhub, now=ny(17), listed=listed)
     assert len(asked) == 3
+
+
+def test_the_day_of_the_next_report_moves_on(tmp_path):
+    """TODAY is after the close: this morning's report is behind, this evening's is not."""
+    names = ["NYSE:PAST", "NYSE:FAR", "NYSE:MORN", "NYSE:EVE", "NYSE:SOON", "NYSE:NONE"]
+    far, soon = (TODAY + timedelta(days=60)).isoformat(), TODAY + timedelta(days=1)
+    rows = universe_frame(names).assign(next_earnings=["2026-01-02", far, TODAY.isoformat(), None, far, None])
+    asked = []
+
+    def opener(url, headers):
+        day = url.split("from=")[1][:10]
+        asked.append(day)
+        assert f"to={day}" in url
+        reports = {TODAY.isoformat(): [("MORN", "bmo"), ("EVE", "amc")], soon.isoformat(): [("SOON", "bmo"), ("OTHER", "")]}
+        return json.dumps({"earningsCalendar": [{"symbol": s, "hour": h, "date": day} for s, h in reports.get(day, [])]}).encode()
+
+    finnhub = companies.Finnhub("K", Http("finnhub", opener=opener))
+    def after(source):
+        days = companies.next_reports(rows, source, TODAY)["next_earnings"]
+        return {name: None if pd.isna(day) else day for name, day in zip(names, days)}
+
+    assert after(finnhub) == {"NYSE:PAST": None, "NYSE:FAR": far, "NYSE:MORN": TODAY.isoformat(), "NYSE:EVE": TODAY.isoformat(),
+                   "NYSE:SOON": soon.isoformat(), "NYSE:NONE": None}
+    assert len(asked) == 10 and all(date.fromisoformat(d).weekday() < 5 for d in asked)
+    # no calendar: a day that passed is still cleared, the rest stays
+    down = companies.Finnhub("K", Http("finnhub", opener=lambda *a: b"[]"))
+    for source in (None, down):
+        assert after(source)["NYSE:PAST"] is None and after(source)["NYSE:SOON"] == far
 
 
 def test_the_symbol_directory():

@@ -945,6 +945,7 @@ def prices_check(settings) -> int:
     import os
     from datetime import datetime, timedelta, timezone
 
+    from tascreen import earnings_week as ew
     from tascreen.market import companies, shadow
     from tascreen.market.sources import Alpaca, Yahoo
     from tascreen.store import Store
@@ -988,6 +989,16 @@ def prices_check(settings) -> int:
     if env["FINNHUB_API_KEY"]:
         finnhub = companies.Finnhub(env["FINNHUB_API_KEY"])
         out["finnhub"] = tried(lambda: {t: finnhub.profile(t) is not None for t in ("AAPL", "TSM")})
+
+        def reports():
+            fetch = ew.day_rows(finnhub, found[1])
+            days = [now.date() + timedelta(days=i) for i in range(9)]
+            rows = {d.isoformat(): fetch(d) for d in days if d.weekday() < 5}
+            return {d: {"followed": len(r), "over_10b": len(ew.biggest(r)), "with_hour": sum(bool(x["when"]) for x in r)}
+                    for d, r in rows.items()}
+
+        if found is not None:
+            out["reports"] = tried(reports)
     out["directory"] = tried(lambda: len(companies.directory()))
     from tascreen import keys
 
@@ -1430,18 +1441,28 @@ def _saved_moves(settings, day) -> dict:
 
 def earnings_week(settings, force: bool = False) -> int:
     """The week's earnings calendar to the group (tascreen/earnings_week.py) when due, or now."""
+    import os
     from datetime import datetime, timezone
 
     from tascreen import earnings_week as ew
+    from tascreen.market import companies
     from tascreen.notify import from_environment
+    from tascreen.store import Store
 
     bot = from_environment()
     if bot is None:
         print("earnings-week: telegram not configured")
         return 0
+
+    def fetch(day):                     # read only when the calendar is due
+        key, found = (os.environ.get("FINNHUB_API_KEY") or "").strip(), Store(settings.data_dir).latest_universe()
+        if not key or found is None:
+            raise ConfigError("the earnings calendar needs FINNHUB_API_KEY and a saved universe")
+        return ew.day_rows(companies.Finnhub(key), found[1])(day)
+
     try:
         out = ew.run(now=datetime.now(timezone.utc), record_path=settings.data_dir / "xnews" / "earnings_week.json",
-                     send=lambda text: bot.send(text, html=True), force=force)
+                     send=lambda text: bot.send(text, html=True), fetch=fetch, force=force)
     except Exception as exc:  # noqa: BLE001 - this log is public: the class name only
         print(f"earnings-week: failed ({type(exc).__name__})")
         return 1

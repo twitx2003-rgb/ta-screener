@@ -3,36 +3,27 @@ this week").
 
 On Sunday in Israel (SEND_FROM..SEND_UNTIL) the group gets the coming Monday-Friday reports of
 the big companies (at least MIN_CAP_USD), day by day, before the open or after the close.
-Source: Nasdaq's public earnings calendar (no key), not TradingView, whose daily call quota is
-spent on bars. Nasdaq refuses some HTTP clients, so `requests` is used (httpx and urllib get
-403). Vendor numbers are never stored or logged: the message goes out, and the record keeps
-only the week's Monday. The xnews loop calls `run` every pass; it is a no-op when not due.
+Source: Finnhub's calendar (FINNHUB_API_KEY, its free plan), for the companies of our own
+universe, which has the names and the market caps the calendar lacks. Nasdaq's public calendar,
+used until 2026-12-22, stopped answering and the week of 2026-12-21 went without one. Vendor
+numbers are never logged: the message goes out, and the record keeps only the week's Monday. The
+xnews loop calls `run` every pass; it is a no-op when not due.
 """
 from __future__ import annotations
 
 import html
 import json
-import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
-URL = "https://api.nasdaq.com/api/calendar/earnings?date={day}"
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                  "Chrome/131.0 Safari/537.36",
-    "Accept": "application/json, text/plain, */*",
-    "Accept-Language": "en-US,en;q=0.9",
-    "Origin": "https://www.nasdaq.com",
-    "Referer": "https://www.nasdaq.com/",
-}
 ISRAEL = ZoneInfo("Asia/Jerusalem")
 SEND_FROM, SEND_UNTIL = 9, 15            # Sunday, Israel time
 MIN_CAP_USD = 10e9
 PER_DAY = 10
 HE_DAYS = ["שני", "שלישי", "רביעי", "חמישי", "שישי"]
-WHEN_HE = {"time-pre-market": "לפני הפתיחה", "time-after-hours": "אחרי הסגירה"}
+WHEN_HE = {"bmo": "לפני הפתיחה", "amc": "אחרי הסגירה"}
 
 
 def coming_monday(now: datetime) -> date:
@@ -47,19 +38,12 @@ def due(now: datetime, record: dict[str, Any]) -> bool:
             and record.get("week") != coming_monday(now).isoformat())
 
 
-def market_cap(text: Any) -> float:
-    try:
-        return float(re.sub(r"[^\d.]", "", str(text or "")) or 0)
-    except ValueError:
-        return 0.0
-
-
 def biggest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The day's reports from companies of at least MIN_CAP_USD, the largest first."""
-    big = [r for r in rows if market_cap(r.get("marketCap")) >= MIN_CAP_USD and r.get("symbol")]
+    big = [r for r in rows if r["cap"] >= MIN_CAP_USD]
     out, names = [], set()
-    for r in sorted(big, key=lambda r: market_cap(r.get("marketCap")), reverse=True):
-        name = str(r.get("name", "")).strip().lower()
+    for r in sorted(big, key=lambda r: r["cap"], reverse=True):
+        name = r["name"].strip().lower()
         if name and name in names:          # one company, two share classes (e.g. A and B)
             continue
         names.add(name)
@@ -75,25 +59,29 @@ def message(monday: date, days: list[tuple[date, list[dict[str, Any]]]]) -> str:
             continue
         lines.append(f"<b>יום {HE_DAYS[day.weekday()]} {day:%d.%m}</b>")
         for r in rows:
-            when = WHEN_HE.get(str(r.get("time", "")), "")
-            name = html.escape(str(r.get("name", ""))[:30])
-            lines.append(f"• <b>{html.escape(str(r['symbol']))}</b> {name}" + (f" — {when}" if when else ""))
+            when = WHEN_HE.get(r["when"], "")
+            name = html.escape(r["name"][:30])
+            lines.append(f"• <b>{html.escape(r['symbol'])}</b> {name}" + (f" — {when}" if when else ""))
         lines.append("")
     if not any(rows for _, rows in days):
         lines.append("השבוע לא מתוכננים דוחות של חברות גדולות.")
     return "\n".join(lines).strip()
 
 
-def nasdaq_day(day: date) -> list[dict[str, Any]]:
-    import requests
+def day_rows(finnhub: Any, universe: Any) -> Callable[[date], list[dict[str, Any]]]:
+    """fetch(day): the day's reports by companies of our universe, [{"symbol", "name", "cap", "when"}]."""
+    ours = {str(s).split(":")[-1]: (name if isinstance(name, str) else "", float(cap)) for s, name, cap in
+            zip(universe["symbol"], universe["description"], universe["market_cap"]) if cap == cap}
 
-    resp = requests.get(URL.format(day=day.isoformat()), headers=HEADERS, timeout=20)
-    resp.raise_for_status()
-    return (resp.json().get("data") or {}).get("rows") or []
+    def fetch(day: date) -> list[dict[str, Any]]:
+        return [{"symbol": r["ticker"], "name": ours[r["ticker"]][0], "cap": ours[r["ticker"]][1], "when": r["when"]}
+                for r in finnhub.reports(day) if r["ticker"] in ours]
+
+    return fetch
 
 
 def run(*, now: datetime, record_path: Path, send: Callable[[str], None],
-        fetch: Callable[[date], list[dict[str, Any]]] = nasdaq_day, force: bool = False) -> dict[str, Any]:
+        fetch: Callable[[date], list[dict[str, Any]]], force: bool = False) -> dict[str, Any]:
     """Send the week's calendar if due (or `force`); counts only in the return (public log)."""
     try:
         record = json.loads(record_path.read_text(encoding="utf-8"))
