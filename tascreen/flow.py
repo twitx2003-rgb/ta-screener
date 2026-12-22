@@ -47,8 +47,6 @@ MIN_BARS = 253
 SNAPSHOTS_KEPT = 120
 SECTOR_MIN_MEMBERS = 8
 FLOW_WORDS = ((0.05, "כסף נכנס"), (-0.05, "יציב"), (-math.inf, "כסף יוצא"))
-QUADRANTS = {"leading": "מובילים", "improving": "משתפרים", "weakening": "נחלשים", "lagging": "מפגרים"}
-CHECKS = {"template": "מגמה עולה", "steady": "יציבה", "rs": "חוזק יחסי", "ud": "נפח קנייה", "group": "ענף מוביל"}
 
 
 def _ret(c: np.ndarray, n: int) -> float:

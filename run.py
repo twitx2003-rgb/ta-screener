@@ -581,7 +581,7 @@ def outcomes(settings, rebuild: bool = False, quiet: bool = False) -> int:
 
 def backtest(settings, quiet: bool = False) -> int:
     """The outcome ledger replayed as trades (tascreen/backtest.py) -> data/outcomes/backtest.json,
-    shown on the scorecard page. Statistics only, no symbols."""
+    read by the research team. Statistics only, no symbols."""
     from datetime import datetime, timezone
 
     from tascreen import backtest as bt

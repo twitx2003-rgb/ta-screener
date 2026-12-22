@@ -212,14 +212,12 @@ def test_a_typed_symbol_is_found_among_the_stored_stocks(tmp_path):
             find_symbol(tmp_path, text)
 
 
-def test_photos_and_files_go_up_as_multipart():
+def test_photos_go_up_as_multipart():
     sent = []
     bot = Telegram("123456:" + "x" * 30, 42, upload=lambda m, p, f: sent.append((m, p, f)) or {"ok": True})
     bot.send_photo(b"PNG", "כותרת")
-    bot.send_document(b"//@version=6", "a.pine", "סקריפט")
-    assert [s[0] for s in sent] == ["sendPhoto", "sendDocument"]
+    assert [s[0] for s in sent] == ["sendPhoto"]
     assert sent[0][1] == {"chat_id": 42, "caption": "כותרת"} and sent[0][2][:2] == ("photo", "chart.png")
-    assert sent[1][2] == ("document", "a.pine", b"//@version=6", "text/plain")
 
     captured = {}
     real = Telegram("123456:" + "x" * 30, 42)

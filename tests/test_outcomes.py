@@ -1,4 +1,4 @@
-"""The outcome ledger: invalidation levels, outcomes, ingestion, the scorecard.
+"""The outcome ledger: invalidation levels, outcomes, ingestion.
 Synthetic bars only (made-up prices)."""
 from __future__ import annotations
 
@@ -9,8 +9,7 @@ import pandas as pd
 import pytest
 
 from synth import frame, from_knots
-from tascreen.outcomes import (empty_ledger, evaluate_row, merge, rows_from_scan, scorecard,
-                               update)
+from tascreen.outcomes import evaluate_row, merge, rows_from_scan, update
 from tascreen.patterns.chart import detect_chart
 from tascreen.patterns.levels import detection_key, geometry, invalidation
 from test_chart_patterns import ASC_TRIANGLE, CUP, DOUBLE_BOTTOM, HS_TOP, RULES
@@ -192,15 +191,3 @@ def test_a_new_tracking_window_evaluates_every_row_again(tmp_path):
     assert (store.read_ledger()["sessions"] <= 5).all()
 
 
-def test_scorecard_shows_percentages_only_with_enough_cases():
-    rows = []
-    for n, outcome in enumerate(["target"] * 12 + ["failed"] * 8 + ["open"] * 3):
-        rows.append({**empty_ledger().iloc[0:0].to_dict(), "key": f"k{n}", "pattern": "double_bottom",
-                     "source": "live", "outcome": outcome, "target": 110.0, "sessions": 7.0,
-                     "mfe_pct": 5.0})
-    ledger = pd.DataFrame(rows)
-    [row] = scorecard(ledger, min_cases=20)
-    assert row["breakouts"] == 23 and row["decided"] == 20 and row["open"] == 3
-    assert row["target_pct"] == 60.0 and row["failed_pct"] == 40.0
-    assert scorecard(ledger, min_cases=21)[0]["target_pct"] is None
-    assert scorecard(None, 20) == [] and scorecard(empty_ledger(), 20) == []

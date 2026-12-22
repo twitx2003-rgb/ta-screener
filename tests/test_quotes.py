@@ -1,21 +1,20 @@
-"""Live quotes: the session window, the screener fetch, crossings, the deadline. Synthetic values."""
+"""The live watch: the session window, trigger levels, crossings, the deadline. Synthetic values."""
 from __future__ import annotations
 
-import asyncio
 import math
 from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 import pytest
 
-from fakes import FakeClient, FakeOhlcv, FakeScreener, stock_row
+from fakes import FakeClient, FakeOhlcv
 from synth import from_knots
 from tascreen.bars import BarsJob, update_all
-from tascreen.config import BarsSettings, ConfigError, LiveSettings, MarketSettings, UniverseSettings
+from tascreen.config import BarsSettings, ConfigError, LiveSettings, MarketSettings
 from tascreen.market_hours import live_session, next_open
 from tascreen.patterns.chart import detect_chart
 from tascreen.patterns.rules import load_rules
-from tascreen.quotes import crossings, fetch_quotes
+from tascreen.quotes import crossings
 from tascreen.store import Store
 from test_chart_patterns import ASC_TRIANGLE, DOUBLE_BOTTOM
 
@@ -45,36 +44,6 @@ def test_live_session_window(now, expected):
 def test_next_open_skips_weekends_and_holidays():
     assert next_open(utc(2026, 9, 25, 21, 0), market_tz=NY) == utc(2026, 9, 28, 13, 30)
     assert next_open(utc(2026, 11, 25, 22, 0), market_tz=NY) == utc(2026, 11, 27, 14, 30)  # EST
-
-
-# --------------------------------------------------------------------- fetch
-def test_quotes_come_from_the_band_fetch_without_otc_or_preferred():
-    rows = [stock_row(i, (1.01 + 0.37 * i) * 1e9) for i in range(30)]
-    rows.append(stock_row(98, 3e9, "OTC"))
-    rows.append(stock_row(99, 4e9, subtype="preferred"))
-    cfg = UniverseSettings(band_edges=(1e9, 2e9, 5e9), row_cap=10)
-    frame, summary = asyncio.run(fetch_quotes(FakeScreener(rows, cap=10), cfg, delays=()))
-    assert len(frame) == 30 and summary["complete"] and summary["missing"] == 0
-    assert summary["calls"] >= 4                       # count call + bands
-    row = frame.set_index("symbol").loc["NASDAQ:S0003"]
-    assert row["price"] == 13.0 and row["change_pct"] == 1.5 and row["rel_volume"] == 1.2
-
-
-def test_a_row_without_the_change_column_fails_loudly():
-    rows = [stock_row(0, 1.5e9)]
-    del rows[0]["change"]
-    cfg = UniverseSettings(band_edges=(1e9, 2e9), row_cap=10)
-    with pytest.raises(Exception, match="change"):
-        asyncio.run(fetch_quotes(FakeScreener(rows), cfg, delays=()))
-
-
-def test_quotes_round_trip_through_the_store(tmp_path):
-    store = Store(tmp_path)
-    frame = pd.DataFrame({"symbol": ["NYSE:A"], "price": [1.0], "change_pct": [2.0],
-                          "change_abs": [0.02], "volume": [5.0], "rel_volume": [1.1], "market_cap": [2e9]})
-    store.write_quotes(frame, {"fetched_at": "2026-01-06T15:00:00+00:00", "session": "2026-01-06"})
-    back, summary = store.read_quotes()
-    assert back.equals(frame) and summary["session"] == "2026-01-06"
 
 
 # ---------------------------------------------------------- trigger levels

@@ -689,8 +689,3 @@ def photo_caption(analysis: Analysis) -> str:
     if zone("level.s1"):
         parts.append(f"🟢 תמיכה {zone('level.s1')}")
     return " · ".join(parts)
-
-
-def pine_caption(analysis: Analysis) -> str:
-    return (f"סקריפט ל-TradingView: פתח גרף יומי (1D) של {analysis.symbol}, "
-            "ב-Pine Editor מחק הכול, הדבק, ולחץ Add to chart.")

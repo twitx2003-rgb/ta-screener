@@ -1,8 +1,8 @@
-"""What happened after each chart-pattern breakout: the outcome ledger and the scorecard.
+"""What happened after each chart-pattern breakout: the outcome ledger.
 
 The ledger (data/outcomes/ledger.parquet, contract OUTCOMES) has one row per
-breakout the daily scans reported (source "live"). The definitions are ours and
-are stated on the site; they are not Bulkowski's statistics:
+breakout the daily scans reported (source "live"). The definitions are ours, not
+Bulkowski's statistics:
 - tracking starts the session after the breakout day, from the breakout level;
 - target: the first session whose high (bullish) or low (bearish) reaches the
   measure-rule target;
@@ -15,7 +15,7 @@ mfe_pct is the best move in the breakout's direction and mae_pct the worst move
 against it (0 when price never went back through the breakout level), both from
 the breakout level, over the tracked sessions.
 
-The first values seen for a pattern are kept (they are what the site showed); a
+The first values seen for a pattern are kept (they are what was reported); a
 later scan that reports it differently (e.g. a flag refitted a day later) only
 increments `restated`. A split rescales the stored bars: `scale` (the close on the
 breakout day in today's bars over the close stored when the row was first seen)
@@ -38,7 +38,6 @@ from .store import Store
 
 log = logging.getLogger(__name__)
 
-OUTCOME_VALUES = ("open", "target", "failed", "expired", "no_data")
 FINAL = frozenset({"target", "failed", "expired"})
 TRACKED_STATUSES = ("breakout", "busted")
 _NUMERIC = ("breakout_price", "breakout_close", "target", "invalidation", "height", "restated",
@@ -271,43 +270,3 @@ def _scan_created(store: Store, day: date) -> str | None:
         return json.loads(path.read_text(encoding="utf-8")).get("created_at")
     except (OSError, ValueError):
         return None
-
-
-def recent_decided(ledger: pd.DataFrame | None, count: int) -> list[dict[str, Any]]:
-    """The newest decided breakouts, newest first."""
-    if ledger is None or ledger.empty:
-        return []
-    done = ledger[ledger["outcome"].isin(FINAL)]
-    done = done.sort_values(["resolved_day", "symbol"], ascending=[False, True]).head(count)
-    return done.to_dict("records")
-
-
-def scorecard(ledger: pd.DataFrame | None, min_cases: int) -> list[dict[str, Any]]:
-    """One row per (pattern, source): counts, and percentages of the decided breakouts
-    only when there are at least `min_cases` of them."""
-    if ledger is None or ledger.empty:
-        return []
-    out = []
-    for (pattern, source), group in ledger.groupby(["pattern", "source"], sort=False):
-        counts = group["outcome"].value_counts()
-        decided = int(sum(counts.get(k, 0) for k in FINAL))
-        enough = decided >= min_cases
-
-        def share(kind: str) -> float | None:
-            return round(counts.get(kind, 0) / decided * 100, 1) if enough else None
-
-        reached = group[group["outcome"] == "target"]
-        done = group[group["outcome"].isin(FINAL)]
-        out.append({
-            "pattern": pattern, "source": source, "breakouts": len(group),
-            "open": int(counts.get("open", 0)), "no_data": int(counts.get("no_data", 0)),
-            "decided": decided, "target": int(counts.get("target", 0)),
-            "failed": int(counts.get("failed", 0)), "expired": int(counts.get("expired", 0)),
-            "target_pct": share("target"), "failed_pct": share("failed"),
-            "expired_pct": share("expired"), "enough": enough,
-            "has_target": bool(group["target"].notna().any()),
-            "median_sessions_to_target": float(reached["sessions"].median()) if len(reached) else None,
-            "median_best_move_pct": float(done["mfe_pct"].median()) if done["mfe_pct"].notna().any() else None,
-        })
-    out.sort(key=lambda r: (r["source"] != "live", -r["breakouts"], r["pattern"]))
-    return out

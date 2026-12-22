@@ -205,8 +205,7 @@ class OutcomesSettings:
     # What happened after each breakout (tascreen/outcomes.py): tracked this many
     # sessions, then "no decision" (expired).
     max_sessions: int = 60
-    # The scorecard shows percentages only for patterns with at least this many
-    # decided breakouts; below it, counts only.
+    # A pattern's success rate is told only from this many decided breakouts.
     min_cases: int = 20
     # run.py --backfill-outcomes: the detector run on past bars, cut at every
     # `backfill_step`-th session (1 = exactly what daily scans would have seen), from

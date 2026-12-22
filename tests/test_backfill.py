@@ -11,7 +11,7 @@ import pytest
 from synth import from_knots
 from tascreen.backfill import backfill_symbol, run_backfill
 from tascreen.config import OutcomesSettings
-from tascreen.outcomes import scorecard, update
+from tascreen.outcomes import update
 from tascreen.scan import run_scan
 from tascreen.store import Store
 from test_chart_patterns import ASC_TRIANGLE, DOUBLE_BOTTOM, HS_TOP, RULES
@@ -67,7 +67,6 @@ def test_run_backfill_fills_an_empty_ledger_and_resumes(tmp_path):
     assert first["symbols"] == 2 and first["added_to_ledger"] >= 2 and not first["failed"]
     ledger = store.read_ledger()
     assert set(ledger["source"]) == {"backfill"}
-    assert {r["source"] for r in scorecard(ledger, 20)} == {"backfill"}
     again = run_backfill(store, RULES, cfg, ["NYSE:HS", "NASDAQ:TRI"], max_sessions=60,
                          progress=lambda m: None)
     assert again["symbols"] == 0 and again["added_to_ledger"] == 0

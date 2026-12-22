@@ -108,7 +108,7 @@ claude:
   timeout_s: 600
 
 outcomes:
-  # What happened after each chart-pattern breakout (the scorecard page). Our own
+  # What happened after each chart-pattern breakout (the success rates told). Our own
   # definitions, not the book's statistics: target = the measure-rule target was
   # reached; failed = a close beyond the pattern's invalidation level first.
   max_sessions: 60           # after this many sessions without either: "no decision"

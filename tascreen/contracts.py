@@ -137,20 +137,6 @@ OUTCOMES = Contract(
     allow_empty=True,
 )
 
-QUOTES = Contract(
-    name="quotes",
-    columns={
-        "symbol": STRING,
-        "price": NUMERIC,          # the screener's `close`: the last price (delayed)
-        "change_pct": NUMERIC,     # vs the previous close, percent
-        "change_abs": NUMERIC,
-        "volume": NUMERIC,
-        "rel_volume": NUMERIC,     # TradingView's relative_volume_10d_calc
-        "market_cap": NUMERIC,
-    },
-    required_non_null=("symbol",),
-)
-
 INDICATORS = Contract(
     name="indicators",
     columns={

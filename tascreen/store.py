@@ -28,7 +28,7 @@ from typing import Any
 
 import pandas as pd
 
-from .contracts import (BARS, INDICATORS, OUTCOMES, PATTERNS, QUOTES, UNIVERSE,
+from .contracts import (BARS, INDICATORS, OUTCOMES, PATTERNS, UNIVERSE,
                         canonical_timestamps)
 
 
@@ -246,19 +246,6 @@ class Store:
         return indicators, patterns, summary
 
     # --------------------------------------------------------------- quotes
-    def write_quotes(self, frame: pd.DataFrame, summary: dict[str, Any]) -> None:
-        QUOTES.validate(frame)
-        _atomic_write_bytes(self.quotes_dir / "latest.parquet",
-                            lambda tmp: frame.to_parquet(tmp, index=False))
-        _write_json(self.quotes_dir / "latest.json", summary)     # last: marks them complete
-
-    def read_quotes(self) -> tuple[pd.DataFrame, dict[str, Any]] | None:
-        meta = self.quotes_dir / "latest.json"
-        if not meta.exists():
-            return None
-        frame = QUOTES.validate(pd.read_parquet(self.quotes_dir / "latest.parquet"))
-        return frame, json.loads(meta.read_text(encoding="utf-8"))
-
     def read_live_state(self) -> dict[str, Any]:
         path = self.quotes_dir / "live_state.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}

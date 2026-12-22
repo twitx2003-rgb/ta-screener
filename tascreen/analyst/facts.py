@@ -105,16 +105,11 @@ def volume_words(ratio: float) -> str | None:
     return f"נמוך, כ-{round((1 - ratio) * 100)}% מתחת לממוצע"
 
 
-def _broken_line_now(lines: list[dict], level: float, index: dict[str, int], at_i: int, last: int) -> float:
-    """The pattern line the breakout crossed (the one worth `level` on the breakout
-    session), extended to the last session. A wedge's or triangle's line keeps its slope:
-    review round 2 found a close measured against the flat breakout price called
-    "back inside" while it was still under the rising line (a retest from below)."""
-    return _broken_line(lines, level, index, at_i)(last)
-
-
 def _broken_line(lines: list[dict], level: float, index: dict[str, int], at_i: int):
-    """session -> the broken line's value (flat at `level` when no drawn line fits)."""
+    """session -> the value there of the pattern line the breakout crossed: the one worth `level`
+    on the breakout session (flat at `level` when no drawn line fits). A wedge's or triangle's
+    line keeps its slope: review round 2 found a close measured against the flat breakout price
+    called "back inside" while it was still under the rising line (a retest from below)."""
     best, best_gap = None, math.inf
     for line in lines or []:
         i1, i2 = index.get(str(line.get("x1"))), index.get(str(line.get("x2")))

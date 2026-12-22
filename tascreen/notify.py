@@ -237,11 +237,6 @@ class Telegram:
             else:
                 self.call("sendMediaGroup", **params)
 
-    def send_document(self, content: bytes, filename: str, caption: str = "") -> None:
-        params = {"chat_id": self._chat(), "caption": _caption_of(caption)}
-        self._answer("sendDocument", self._upload("sendDocument", params,
-                                                  ("document", filename, content, "text/plain")))
-
 
 _caption_of = caption          # the methods' `caption` argument shadows the function
 
