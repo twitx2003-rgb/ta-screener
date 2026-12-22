@@ -45,14 +45,18 @@ The owner often works from the phone, without the PC (2026-12-10). In such a ses
 - No secrets, no TradingView token and no `data/`: never ask for them. Tests are offline; a
   change that needs live data is tried by dispatching its workflow after the push.
 - Work on a branch and push it / open a pull request (or push to main when the owner says
-  so); a push to main deploys through the workflows.
+  so); a push to main deploys through the workflows. Since 2026-12-22 a rule of the repository
+  ("main: tested first") refuses a commit that `tests.yml` has not passed: push it to a branch,
+  wait for "tests" to turn green, then push the same commit to main.
 - Talk to the owner in short, plain Hebrew; he reads on a phone.
 
 ## Commands
 
 ```
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe -m pytest -q                 # offline tests; run before every push
+.venv\Scripts\python.exe -m pytest -q -n auto         # offline tests (requirements-dev.txt); before every push
+git push origin HEAD:try                              # main takes only a commit that passed tests.yml:
+git push origin HEAD:main                             # ...first to a branch, and to main once it is green
 .venv\Scripts\python.exe run.py --auth-tradingview    # one-time browser sign-in (Python client)
 .venv\Scripts\python.exe run.py --tradingview-token-status
 .venv\Scripts\python.exe run.py --tradingview-tools   # list tools -> logs/tradingview_tools.json
@@ -155,10 +159,17 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
     the question is never printed;
   - the evening report is the research team's (`tascreen/research.py`, `--research-dry` to try;
     its weekly review joins the week's summary); if it fails, the regular report goes with a note;
+  - `tests.yml`: the tests on every push (ruff.toml: only real mistakes); no secrets, no state;
   - `backfill.yml`: Saturdays 08:00 UTC, when the pattern rules changed;
   - `eval.yml`: an analyst evaluation round (outside the `state` group).
 - State: the PRIVATE repo `twitx2003-rgb/ta-screener-state` (TradingView sign-in, data
-  minus bars, full logs; bars in its `bars` release; branches `analyses` and `eval`).
+  minus bars, full logs; bars in its `bars` release; branches `analyses` and `eval`). Its main is
+  one commit without a history, so (2026-12-22) `state.sh save` keeps a copy a week on
+  `backup/<year>-w<week>` (the newest 8), and refuses a state that lost a third of its files (it
+  goes to the branch `refused`, and the group hears that the run broke). To go back: push the
+  backup branch over main while no run uses the state.
+- GitHub turns a public repository's schedules off after 60 days without activity; the news loop
+  turns them on again every Sunday (`--keep-schedules`).
 - Secrets: X_API_KEY (twitterapi.io, gone since 2026-12-19; unused while `xnews.source` is bluesky), STATE_REPO_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, VERCEL_TOKEN, TELEGRAM_BOT_TOKEN,
   TELEGRAM_CHAT_ID, GH_DISPATCH_TOKEN. Never print them.
 - This repo's Actions logs are public: print counts, dates and error class names only;

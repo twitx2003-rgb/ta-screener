@@ -211,7 +211,6 @@ def test_the_first_night_brings_the_last_sessions_recommendations(tmp_path):
 
 
 def test_a_live_alert_goes_into_the_list_at_once(tmp_path):
-    import asyncio
     from contextlib import asynccontextmanager
 
     import run

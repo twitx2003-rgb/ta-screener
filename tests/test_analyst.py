@@ -6,7 +6,6 @@ import re
 import xml.dom.minidom
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from synth import frame, from_knots

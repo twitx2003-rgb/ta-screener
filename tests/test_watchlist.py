@@ -2,7 +2,6 @@
 an alert, the private chat, and X news about it. Synthetic symbols and prices only."""
 from __future__ import annotations
 
-import json
 
 from tascreen import notify, watchlist
 

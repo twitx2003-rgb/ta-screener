@@ -134,6 +134,10 @@ jobs:
             fi
             python -u run.py --ensure-live 2> /dev/null | grep -h '^ensure-live: ' || true
             python -u run.py --ensure-nightly 2> /dev/null | grep -h '^ensure-nightly: ' || true
+            # Sundays at noon UTC: GitHub turns a quiet public repository's schedules off after 60 days
+            if [ "$(date -u +%u-%H)" = "7-12" ]; then
+              python -u run.py --keep-schedules 2> /dev/null | grep -h '^keep-schedules: ' || true
+            fi
             # the morning digest at 10:00 Israel time (tascreen/digest.py): a no-op when not due
             if python -u run.py --digest 2> "$RUNNER_TEMP/digest.log" | grep -h '^digest: ' | grep -v 'not due'; then
               bash .github/xnews.sh keep > /dev/null || echo "xnews state: could not keep"

@@ -151,6 +151,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ensure-nightly", action="store_true",
                         help="GitHub Actions (xnews.yml): start run.yml if no run of it since the "
                              "session's close succeeded (18:30-07:00 New York; at most 3 failures)")
+    parser.add_argument("--keep-schedules", action="store_true",
+                        help="GitHub Actions (xnews.yml, Sundays): turn the scheduled workflows on again, "
+                             "before GitHub turns them off after 60 quiet days")
     parser.add_argument("--ci-premarket", action="store_true",
                         help="GitHub Actions (premarket.yml): the pre-market report when a slot "
                              "(07:30, 08:30, 09:15 New York) is due; one status line")
@@ -582,7 +585,6 @@ def backtest(settings, quiet: bool = False) -> int:
     from datetime import datetime, timezone
 
     from tascreen import backtest as bt
-    from tascreen.patterns.rules import load_rules
     from tascreen.store import Store
 
     store = Store(settings.data_dir)
@@ -594,7 +596,6 @@ def backtest(settings, quiet: bool = False) -> int:
     if quiet:
         log.info("backtest: %d trades, %d rows", len(done), len(rows))
         return 0
-    names = {k: v.name_he for k, v in {**load_rules().chart, **load_rules().candle}.items()}
     print(f"\nBacktest: {len(done):,} trades {bt.period(done)} (entry: next open; exit: target, "
           "invalidation close or last tracked session; no costs)\n")
     for r in rows:
@@ -2299,6 +2300,15 @@ def ensure_nightly(settings, now=None) -> int:
     return 0 if status == 204 else 1
 
 
+def keep_schedules() -> int:
+    """The scheduled workflows turned on again (tascreen/github.py enable). One status line."""
+    from tascreen import github
+
+    done = [name for name in github.SCHEDULED if github.enable(name) == 204]
+    print(f"keep-schedules: {len(done)} of {len(github.SCHEDULED)} on")
+    return 0 if len(done) == len(github.SCHEDULED) else 1
+
+
 def _explain(settings, moment: str, indexes: dict, movers: list, now) -> str | None:
     """The market explainer's sentences (tascreen/explain.py), or None: off, no Claude here
     (inside Claude Code), or an answer that broke a rule. Never stops a report."""
@@ -2955,6 +2965,7 @@ def main(argv: list[str] | None = None) -> int:
         (args.ci_premarket, lambda: ci_premarket(settings)),
         (args.ensure_live, lambda: ensure_live(settings)),
         (args.ensure_nightly, lambda: ensure_nightly(settings)),
+        (args.keep_schedules, keep_schedules),
         (args.digest, lambda: digest(settings)),
         (args.digest_now, lambda: digest(settings, force=True)),
         (args.earnings_week, lambda: earnings_week(settings)),

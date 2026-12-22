@@ -15,7 +15,7 @@ import socket
 import threading
 import time
 import urllib.request
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import urlencode
 
 import pytest
 

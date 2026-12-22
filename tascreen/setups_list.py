@@ -361,9 +361,9 @@ def sent_setups(day: str, *, picks: list[dict], live: dict[str, dict], leaders: 
                 line_day=day, watch=float(line))
         else:
             put(symbol, "alert", source_pattern=pattern or None)
-    for pick in picks:
-        if pick.get("day") == day and pick.get("symbol"):
-            put(pick["symbol"], "pick", source_pattern=pick.get("pattern"))
+    for p in picks:
+        if p.get("day") == day and p.get("symbol"):
+            put(p["symbol"], "pick", source_pattern=p.get("pattern"))
     for symbol, o in sorted((opps or {}).items()):
         put(symbol, "opp", text=f"נשלחה כהזדמנות: חזרה לממוצע {o['n']} העולה", level="ma", n=int(o["n"]),
             watch=float(o["average"]), atr=float(o["atr"]))

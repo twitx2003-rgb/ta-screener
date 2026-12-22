@@ -315,8 +315,8 @@ def _plan(analysis: Analysis, rules: dict[str, Any]) -> dict[str, Any]:
                 s.update(cancel=round(trigger - back if upward else trigger + back, 2), cancel_what="offset",
                          cancel_label="ביטול")
         else:
-            s.update(mode="none", no_next=(f"המחיר בשיא השנתי; מעליו אין רמות מהשנה האחרונה" if upward else
-                                            f"המחיר בשפל השנתי; מתחתיו אין רמות מהשנה האחרונה"))
+            s.update(mode="none", no_next=("המחיר בשיא השנתי; מעליו אין רמות מהשנה האחרונה" if upward else
+                                            "המחיר בשפל השנתי; מתחתיו אין רמות מהשנה האחרונה"))
             scenarios[side] = s
             continue
         nxt = candidates[0] if candidates else None

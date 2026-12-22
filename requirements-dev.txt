@@ -1,0 +1,4 @@
+# What the tests need beside requirements.txt (.github/workflows/tests.yml).
+-r requirements.txt
+pytest-xdist==3.9.0       # the tests in parallel: pytest -n auto
+ruff==0.17.8              # ruff.toml

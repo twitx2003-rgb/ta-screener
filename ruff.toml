@@ -1,0 +1,6 @@
+# Only real mistakes: a name that does not exist, an import nobody uses, broken syntax. Style is
+# not checked. .github/workflows/tests.yml runs it; locally: python -m ruff check .
+extend-exclude = ["deploy"]
+
+[lint]
+select = ["E9", "F"]

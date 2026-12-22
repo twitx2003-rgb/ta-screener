@@ -97,6 +97,28 @@ def runs_since(workflow: str, since: datetime, *, token: str | None = None, repo
             for r in answer["workflow_runs"] if isinstance(r, dict)]
 
 
+SCHEDULED = ("run.yml", "live.yml", "xnews.yml", "backfill.yml")
+
+
+def _put(url: str, headers: dict[str, str]) -> int:
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers, method="PUT"), timeout=30) as response:
+            return response.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+    except OSError:
+        return 0
+
+
+def enable(workflow: str, *, token: str | None = None, repo: str = REPO,
+           put: Callable[[str, dict[str, str]], int] = _put) -> int:
+    """Turn `workflow` on (204 also when it is on already). GitHub turns a public repository's
+    schedules off after 60 days without activity (its docs, read 2026-12-22), and turning them
+    on again starts the count over."""
+    token = (token if token is not None else os.environ.get("GH_DISPATCH_TOKEN", "")).strip()
+    return put(f"{API}/repos/{repo}/actions/workflows/{workflow}/enable", _headers(token)) if token else 0
+
+
 def dispatch(workflow: str, inputs: dict[str, str], *, token: str | None = None,
              repo: str = REPO, ref: str = "main",
              post: Callable[[str, bytes, dict[str, str]], int] = _post) -> int:

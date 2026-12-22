@@ -3,8 +3,10 @@
 #
 #   bash .github/state.sh restore       clone it into ./state, unpack the bars from its
 #                                       "bars" release, write config.local.yaml
-#   bash .github/state.sh save          one fresh commit with no history, force-pushed,
-#                                       and the bars back into the release
+#   bash .github/state.sh save          one fresh commit with no history, force-pushed (not
+#                                       when it lost a third of the files: branch "refused"),
+#                                       a copy a week on backup/<year>-w<week>, and the bars
+#                                       back into the release
 #   bash .github/state.sh save-token    only the TradingView token (a test run)
 #   bash .github/state.sh save-alerts   the token, data/alerts and the log (live.yml)
 #   SKIP_BARS=1 ... restore             without the bars (live.yml does not need them)
@@ -63,12 +65,31 @@ save)
     cd state
     # the newest 30 by name (the name holds the time): a fresh clone gives every file the same
     # time, and `ls -t` dropped the newest logs instead (2026-11-24)
-    ls -1 logs/tick-*.log 2> /dev/null | sort -r | tail -n +31 | xargs -r rm --
+    { ls -1 logs/tick-*.log 2> /dev/null || true; } | sort -r | tail -n +31 | xargs -r rm --
+    old=$(git rev-parse HEAD)
     git checkout -q --orphan fresh
     git add -A
     git commit -qm "State as of $(date -u +%Y-%m-%dT%H:%MZ)"
+    # this commit replaces the old state for good (main has no history), so a run that lost files
+    # must not become the state (owner, 2026-12-22): a third of them gone, or of the ledger
+    count() { git ls-tree -r --name-only "$1" -- data | wc -l; }
+    ledger() { git cat-file -s "$1:data/outcomes/ledger.parquet" 2> /dev/null || echo 0; }
+    if [ $(( $(count fresh) * 3 )) -lt $(( $(count "$old") * 2 )) ] \
+            || [ $(( $(ledger fresh) * 3 )) -lt $(( $(ledger "$old") * 2 )) ]; then
+        git push -q --force origin fresh:refused
+        echo "state: NOT saved: $(count fresh) files (were $(count "$old")); it is on the branch 'refused'"
+        exit 1
+    fi
     git push -q --force origin fresh:main
     echo "state: saved"
+    # one copy a week, the newest 8 kept
+    week="backup/$(date -u +%G-w%V)"
+    if ! git ls-remote --exit-code --heads origin "refs/heads/$week" > /dev/null; then
+        git push -q origin "fresh:refs/heads/$week"
+        git ls-remote --heads origin 'refs/heads/backup/*' | cut -f 2 | sort -r | tail -n +9 \
+            | xargs -r -n 1 git push -q origin --delete
+        echo "state: the week's copy is kept"
+    fi
     if [ -d data/bars ]; then
         # with the newest universe: the X news runner reads its market caps (the earnings
         # pictures, owner 2026-10-28); restoring it here only rewrites the same file
@@ -86,7 +107,7 @@ save-token)
     cd state
     # the newest 30 by name (the name holds the time): a fresh clone gives every file the same
     # time, and `ls -t` dropped the newest logs instead (2026-11-24)
-    ls -1 logs/tick-*.log 2> /dev/null | sort -r | tail -n +31 | xargs -r rm --
+    { ls -1 logs/tick-*.log 2> /dev/null || true; } | sort -r | tail -n +31 | xargs -r rm --
     git add -- tv_tokens.json logs .gitignore
     git commit -qm "test run $(date -u +%Y-%m-%dT%H:%MZ): token and logs" || true
     git push -q origin HEAD:main
@@ -95,7 +116,8 @@ save-token)
 save-alerts)
     # live.yml: the token, the record of alerts sent (so none is sent twice) and its log
     cd state
-    ls -1t logs/live-*.log 2> /dev/null | tail -n +15 | xargs -r rm --
+    # by name, as above: `ls -t` on a fresh clone dropped the newest ones
+    { ls -1 logs/live-*.log 2> /dev/null || true; } | sort -r | tail -n +15 | xargs -r rm --
     git add -- tv_tokens.json logs .gitignore
     if [ -d data/alerts ]; then git add -- data/alerts; fi
     if [ -f data/watchlist.json ]; then git add -- data/watchlist.json; fi   # the owner's list (private repo)

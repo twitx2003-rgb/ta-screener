@@ -123,6 +123,23 @@ def test_a_failed_nightly_run_is_tried_again_only_after_a_gap(monkeypatch, capsy
     assert capsys.readouterr().out.splitlines()[0] == "ensure-nightly: waiting (1 failed, the last 20 min ago)"
 
 
+def test_the_schedules_are_turned_on_again(monkeypatch, capsys):
+    import re
+    from pathlib import Path
+
+    import run
+
+    asked = []
+    put = lambda url, headers: asked.append(url) or 204                                  # noqa: E731
+    assert github.enable("run.yml", token="t", put=put) == 204 and asked[0].endswith("/workflows/run.yml/enable")
+    assert github.enable("run.yml", token="", put=put) == 0 and len(asked) == 1          # no key: nothing asked
+    folder = Path(run.__file__).parent / ".github" / "workflows"
+    scheduled = {p.name for p in folder.glob("*.yml") if re.search(r"^  schedule:", p.read_text(encoding="utf-8"), re.M)}
+    assert scheduled == set(github.SCHEDULED)
+    monkeypatch.setattr(github, "enable", lambda name: 204 if name != "live.yml" else 403)
+    assert run.keep_schedules() == 1 and capsys.readouterr().out == "keep-schedules: 3 of 4 on\n"
+
+
 def test_a_run_stuck_in_the_queue_for_days_does_not_count_as_running():
     """2026-11-23: a live run queued on 2026-11-11 never started; counted as running, it kept
     the X news loop from starting the live watch."""

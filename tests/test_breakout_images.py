@@ -110,7 +110,7 @@ def test_several_files_in_one_multipart_body():
 
 
 def test_the_evening_report_sends_the_charts_after_the_text(tmp_path):
-    from test_alerts import DAY, _view
+    from test_alerts import _view
 
     class Bot:
         def __init__(self):

@@ -1,0 +1,44 @@
+# Every change is tested before it reaches the bot (owner, 2026-12-22, after the review: a mistake
+# used to show up only when a run broke at night). A rule of this repository ("main: tested
+# first") lets main take only a commit this run has passed, so a change goes to a branch first:
+#   git push origin HEAD:try        (wait for "tests")
+#   git push origin HEAD:main
+# The tests are offline, on made-up stocks: no secrets here, and nothing private in the log.
+name: tests
+
+on:
+  push:
+    branches-ignore: [gh-pages]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install
+        run: python -m pip install -q -r requirements-dev.txt
+
+      - name: Names and syntax
+        run: python -m ruff check --output-format concise .
+
+      - name: Tests
+        run: python -m pytest -q -n auto
