@@ -171,5 +171,9 @@ def refetch_due(root: Path) -> bool:
     return bool(read(root).get("refetch"))
 
 
+def refetch(root: Path) -> None:
+    _write_json(path(root), {**read(root), "refetch": True})
+
+
 def refetched(root: Path) -> None:
     _write_json(path(root), {**read(root), "refetch": False})

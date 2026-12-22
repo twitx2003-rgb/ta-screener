@@ -161,6 +161,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="GitHub Actions (lists.yml): the owner's message about his own lists")
     parser.add_argument("--switch-now", action="store_true",
                         help="GitHub Actions (switch.yml): move to our own price sources today")
+    parser.add_argument("--refetch-now", action="store_true",
+                        help="GitHub Actions (switch.yml, again): every history once more from our own sources")
     parser.add_argument("--prices-check", action="store_true",
                         help="GitHub Actions (prices.yml): can our own price sources feed the bot? Counts only")
     parser.add_argument("--ci-ask", metavar="QUESTION",
@@ -844,7 +846,6 @@ def switch_now(settings) -> int:
     universe, the scan and the money-flow map are made again from our own sources. Returns 0
     only when all of it is done: the workflow saves nothing otherwise. Counts only."""
     from tascreen import setups_list, watchlist
-    from tascreen.bars import BarsJob, update_all
     from tascreen.market import lists, shadow
     from tascreen.store import Store
     from tascreen.tv.data import QuotaExhausted, RateLimited
@@ -858,8 +859,7 @@ def switch_now(settings) -> int:
     try:
         if settings.prices.source != "auto" or _feed(settings) == "market":
             return finish("nothing to change")
-        cfg, delays = settings.setups_list, settings.tradingview.rate_limit_delays
-        pending = False
+        cfg, pending = settings.setups_list, False
         try:
             payload = _tradingviews_lists(settings)
         except (QuotaExhausted, RateLimited) as exc:
@@ -882,32 +882,61 @@ def switch_now(settings) -> int:
         out["comparison"] = report
         if report is None or not report["good"]:
             return finish("the comparison is not good enough")
+        out["universe_before"] = len(found[1])
         shadow.switch(store.root, by_hand=report, lists_pending=pending)
-        settings = with_feed(settings)
-        update(settings, None)
-        last, scans = _read_log_json(settings, "bars_last_run.json"), store.scan_days()
-        out["bars"], after = last.get("counts", {}), usable_universe(settings)
-        out["universe"] = {"before": len(found[1]), "after": 0 if after is None else len(after[1])}
-        if shadow.refetch_due(store.root) or not scans or scans[-1] != target:
-            return finish("the bars or the scan were not finished")
-        out["scan"] = {k: store.read_scan(target)[2].get(k) for k in
-                       ("symbols_in_universe", "symbols_scanned", "detections")}
-        # the owner's stocks outside the universe: their histories from the new source too
-        extra = [s for s in setups_list.owner_symbols(payload, exclude=set(), exchanges=cfg.list_exchanges)
-                 if s not in set(after[1]["symbol"]) and store.read_bars(s) is not None]
-        job = BarsJob(store, settings.bars, settings.market, delays, refetch=True)
-        out["owners_stocks"] = update_all(make_market(settings), job, extra, progress=lambda line: None)["counts"] \
-            if extra else {}
-        if settings.flow.enabled:
-            from tascreen import flow
-
-            flow.path(store.root, target.isoformat()).unlink(missing_ok=True)
-            out["flow"] = _flow_map(settings, store, target)
+        done = _from_our_sources(with_feed(settings), store, target, payload, out)
     except Exception as exc:  # noqa: BLE001 — the private log holds the rest
         log.exception("the change of source failed")
         out["error"] = type(exc).__name__
         return finish("failed")
-    return finish("switched", 0)
+    return finish("switched", 0) if done else finish("the bars or the scan were not finished")
+
+
+def _from_our_sources(settings, store, target, payload: dict, out: dict) -> bool:
+    """Every history again from the source that feeds the bot now, then the scan and the
+    money-flow map of the last session. Counts go to `out`; False when it was not finished."""
+    from tascreen import flow, setups_list
+    from tascreen.bars import BarsJob, update_all
+    from tascreen.market import shadow
+
+    update(settings, None)
+    scans, after = store.scan_days(), usable_universe(settings)
+    out["bars"] = _read_log_json(settings, "bars_last_run.json").get("counts", {})
+    out["universe"] = 0 if after is None else len(after[1])
+    if shadow.refetch_due(store.root) or not scans or scans[-1] != target:
+        return False
+    out["scan"] = {k: store.read_scan(target)[2].get(k) for k in
+                   ("symbols_in_universe", "symbols_scanned", "detections")}
+    # the owner's stocks outside the universe: their histories from the new source too
+    extra = [s for s in setups_list.owner_symbols(payload, exclude=set(), exchanges=settings.setups_list.list_exchanges)
+             if s not in set(after[1]["symbol"]) and store.read_bars(s) is not None]
+    job = BarsJob(store, settings.bars, settings.market, settings.tradingview.rate_limit_delays, refetch=True)
+    out["owners_stocks"] = update_all(make_market(settings), job, extra, progress=lambda line: None)["counts"] \
+        if extra else {}
+    if settings.flow.enabled:
+        flow.path(store.root, target.isoformat()).unlink(missing_ok=True)
+        out["flow"] = _flow_map(settings, store, target)
+    return True
+
+
+def refetch_now(settings) -> int:
+    """GitHub Actions (switch.yml, "again"): the histories, the scan and the money-flow map
+    made again from our own sources, after a fix in how they are read. Counts only."""
+    from tascreen.market import lists, shadow
+    from tascreen.store import Store
+
+    store, out = Store(settings.data_dir), {}
+    done = False
+    if _feed(settings) == "market":
+        try:
+            shadow.refetch(store.root)
+            payload = {"watchlists": lists.Lists(settings.data_dir, lists.remote_from_environment()).all()}
+            done = _from_our_sources(settings, store, _target(settings), payload, out)
+        except Exception as exc:  # noqa: BLE001 — the private log holds the rest
+            log.exception("the histories were not made again")
+            out["error"] = type(exc).__name__
+    print(json.dumps({"status": "done" if done else "not done", **out}, indent=2))
+    return 0 if done else 1
 
 
 def prices_check(settings) -> int:
@@ -2795,6 +2824,7 @@ def main(argv: list[str] | None = None) -> int:
         (args.ci_list, lambda: ci_list(settings)),
         (args.prices_check, lambda: prices_check(settings)),
         (args.switch_now, lambda: switch_now(settings)),
+        (args.refetch_now, lambda: refetch_now(settings)),
         (args.auth_tradingview, lambda: auth_tradingview(settings)),
         (args.tradingview_token_status, lambda: tradingview_token_status(settings)),
         (args.tradingview_diagnose, lambda: tradingview_diagnose(settings)),

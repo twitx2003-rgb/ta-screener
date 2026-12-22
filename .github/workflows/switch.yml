@@ -7,6 +7,11 @@ name: switch
 
 on:
   workflow_dispatch:
+    inputs:
+      again:
+        description: "After the change: only make every history, the scan and the map again"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,9 +51,10 @@ jobs:
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
           ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          COMMAND: ${{ inputs.again && '--refetch-now' || '--switch-now' }}
         run: |
           set +e
-          python -u run.py --switch-now > "$RUNNER_TEMP/out.txt" 2> "state/logs/switch-$(date -u +%Y%m%dT%H%M).log"
+          python -u run.py "$COMMAND" > "$RUNNER_TEMP/out.txt" 2> "state/logs/switch-$(date -u +%Y%m%dT%H%M).log"
           code=$?
           python .github/mask_tokens.py state/tv_tokens.json
           sed -n '/^{$/,/^}$/p' "$RUNNER_TEMP/out.txt"
@@ -56,6 +62,7 @@ jobs:
 
       - name: Keep the old state and bars
         id: keep
+        if: ${{ !inputs.again }}      # once: what TradingView gave must stay kept
         env:
           GH_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
         run: |
@@ -67,12 +74,13 @@ jobs:
       - name: Save
         if: always()
         env:
-          DONE: ${{ steps.change.outcome == 'success' && steps.keep.outcome == 'success' }}
+          DONE: ${{ steps.change.outcome == 'success' && (inputs.again || steps.keep.outcome == 'success') }}
         run: |
           if [ ! -d state/.git ]; then echo "no state checkout: nothing to save"; exit 0; fi
           if [ "$DONE" = "true" ]; then bash .github/state.sh save; else bash .github/state.sh save-token; fi
 
       - name: Tell the owner
+        if: ${{ !inputs.again }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

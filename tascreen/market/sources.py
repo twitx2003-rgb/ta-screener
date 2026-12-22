@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import math
+import statistics
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -29,6 +30,9 @@ log = logging.getLogger(__name__)
 NY = "America/New_York"
 PRE_MARKET = time(4, 0)
 SETTLED_MINUTES = 15            # after the close: from here the daily bar is the session's
+# A long history gets a second opinion (`same_scale`): on stocks with an overnight move of `GAP`,
+# where the two sources' prices part ways by `STEP` from one day to the next and stay apart.
+LONG_DAYS, GAP, STEP, MAX_STEPS = 60, 0.05, 0.02, 4
 
 
 @dataclass
@@ -78,6 +82,36 @@ def by_day(bars: list[dict[str, Any]]) -> list[dict[str, float]]:
         if is_trading_day(day):
             days[day] = {**bar, "t": open_ts(day)}
     return [days[d] for d in sorted(days)]
+
+
+def same_scale(bars: list[dict[str, float]], other: list[dict[str, float]]) -> tuple[list[dict[str, float]], int]:
+    """(`bars` with the corporate actions its source left out, how many). Where two sources of
+    the same stock part ways from one day to the next, one of them adjusted the older prices
+    and the other did not; the one that clearly moved less overnight did. Found on 2026-12-22: a
+    company that turned its receipts into shares, two to one, had a false +102% at Alpaca, and
+    its strength rating rose with it. More than `MAX_STEPS` such days: not the same series,
+    nothing is changed."""
+    theirs = {b["t"]: b for b in other}
+    at = [i for i, b in enumerate(bars) if b["t"] in theirs]
+    ratio = [bars[i]["c"] / theirs[bars[i]["t"]]["c"] for i in at]
+    steps = []
+    for k in range(1, len(at)):
+        step = ratio[k] / ratio[k - 1]
+        # one odd price parts them for a day only: the days around must agree on the step
+        stays = statistics.median(ratio[k:k + 3]) / statistics.median(ratio[max(0, k - 3):k])
+        if abs(step - 1) > STEP and abs(stays - 1) > STEP:
+            now, before = bars[at[k]], bars[at[k - 1]]
+            ours = abs(math.log(now["o"] / before["c"]))
+            their = abs(math.log(theirs[now["t"]]["o"] / theirs[before["t"]]["c"]))
+            steps.append((at[k], stays if ours - their > STEP / 2 else None))
+    missed = [(i, step) for i, step in steps if step is not None]
+    if not missed or len(steps) > MAX_STEPS:
+        return bars, 0
+    out = [dict(b) for b in bars]
+    for i, step in missed:
+        for b in out[:i]:
+            b.update({k: b[k] * step for k in "ohlc"}, v=b["v"] / step)
+    return out, len(missed)
 
 
 class Source:
@@ -140,7 +174,8 @@ def _quote(daily: list[dict], running: list[dict], today: date, *, settled: bool
 class Alpaca(Source):
     """Alpaca's market data, free "Basic" plan: bars of the whole US market (feed "sip"), many
     stocks a request, all but the latest 15 minutes, 200 requests a minute. Prices adjusted for
-    splits only, like the stored history (docs.alpaca.markets, read 2026-12-22)."""
+    splits and spin-offs, like the history TradingView gave, not for dividends
+    (docs.alpaca.markets, read 2026-12-22)."""
 
     name = "alpaca"
     pre_market_volume = True
@@ -161,7 +196,7 @@ class Alpaca(Source):
             page = None
             while chunk:
                 params = {"symbols": ",".join(chunk), "timeframe": timeframe, "start": _iso(start),
-                          "end": _iso(end), "adjustment": "split", "feed": "sip", "limit": self.PAGE, "sort": "asc"}
+                          "end": _iso(end), "adjustment": "split,spin-off", "feed": "sip", "limit": self.PAGE, "sort": "asc"}
                 if page:
                     params["page_token"] = page
                 try:
@@ -270,13 +305,15 @@ class Yahoo(Source):
 
 # -------------------------------------------------------------------------- both
 class WithBackup(Source):
-    """The first source; the second only when the first fails outright. A stock's stored
+    """The first source; the second when the first fails outright, and as a second opinion on
+    long histories (`same_scale`). A stock's stored
     history never mixes silently: the nightly update compares the overlapping days and
     fetches the whole history again when they differ (tascreen/bars.py)."""
 
     def __init__(self, first: Source, second: Source):
         self.first, self.second = first, second
         self.used_backup = 0
+        self.rescaled: dict[str, int] = {}       # ticker -> corporate actions the first left out
 
     @property
     def name(self) -> str:
@@ -295,7 +332,23 @@ class WithBackup(Source):
             return getattr(self.second, what)(*args)
 
     def daily(self, tickers, start, end):
-        return self._try("daily", tickers, start, end)
+        failed = self.used_backup
+        got = self._try("daily", tickers, start, end)
+        if (end - start).days < LONG_DAYS or self.used_backup > failed:
+            return got
+        doubtful = [t for t, bars in got.items()
+                    if any(abs(b["o"] / a["c"] - 1) >= GAP for a, b in zip(bars, bars[1:]))]
+        try:
+            others = self.second.daily(doubtful, start, end) if doubtful else {}
+        except (ProviderError, OSError, TimeoutError) as exc:
+            log.warning("no second opinion on %d histories (%s)", len(doubtful), type(exc).__name__)
+            return got
+        for ticker, other in others.items():
+            got[ticker], missed = same_scale(got[ticker], other)
+            if missed:
+                self.rescaled[ticker] = missed
+                log.info("%s: %d corporate action(s) taken from %s", ticker, missed, self.second.name)
+        return got
 
     def intraday(self, tickers, now):
         return self._try("intraday", tickers, now)

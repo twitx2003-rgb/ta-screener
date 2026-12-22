@@ -24,7 +24,7 @@ from tascreen.errors import ProviderError
 from tascreen.market import companies, lists, shadow
 from tascreen.market.client import MarketClient
 from tascreen.market.http import Http
-from tascreen.market.sources import Alpaca, Source, WithBackup, Yahoo, from_environment, open_ts
+from tascreen.market.sources import Alpaca, Source, WithBackup, Yahoo, from_environment, open_ts, same_scale
 from tascreen.store import Store
 from tascreen.tv.data import QuotaExhausted, RateLimited, ToolFailed, quota_back, quota_spent
 
@@ -71,6 +71,60 @@ class FakeSource(Source):
     def news(self, ticker, limit):
         return [{"title": "AAA wins a contract", "published": int((ny(10) - timedelta(hours=1)).timestamp()),
                  "provider": "Wire", "tickers": [ticker, "ZZZ"]}]
+
+
+def history(closes, volume=1000.0):
+    days = trading_days(LAST, len(closes))
+    return [{"t": open_ts(d), "o": c, "h": c + 1, "l": c - 1, "c": c, "v": volume} for d, c in zip(days, closes)]
+
+
+def test_a_corporate_action_one_source_left_out():
+    right = history([100, 101, 102, 101, 100, 101, 102, 103])
+    # two receipts became one share before the fifth day: the older prices are half
+    missed = history([50, 50.5, 51, 50.5, 100, 101, 102, 103])
+    got, n = same_scale(missed, right)
+    assert n == 1 and [b["c"] for b in got] == [b["c"] for b in right]
+    assert [b["v"] for b in got] == [500.0] * 4 + [1000.0] * 4 and missed[0]["c"] == 50     # a copy
+    assert same_scale(right, missed) == (right, 0)              # the other one is the one that missed it
+    assert same_scale(right, right) == (right, 0) and same_scale(right, []) == (right, 0)
+    odd = history([100, 101, 102, 60, 100, 101, 102, 103])      # one odd close is not a corporate action
+    assert same_scale(odd, right) == (odd, 0) and same_scale(right, odd) == (right, 0)
+    late = [dict(b) for b in right]
+    late[-1]["c"] *= 1.05                                       # the newest close alone, still being corrected
+    assert same_scale(late, right) == (late, 0) and same_scale(right, late) == (right, 0)
+    twice = history([25, 25.25, 25.5, 25.25, 50, 50.5, 51, 103])     # two of them, the last on the newest day
+    assert [round(b["c"], 6) for b in same_scale(twice, right)[0]] == [b["c"] for b in right]
+    other = history([100 * (3 if i % 6 < 3 else 1) for i in range(40)])      # another company's prices
+    flat = history([100 + i % 3 for i in range(40)])
+    assert same_scale(other, flat) == (other, 0)
+
+
+def test_only_a_long_history_gets_a_second_opinion():
+    class Fixed(FakeSource):
+        def __init__(self, closes, name):
+            super().__init__(["AAA"])
+            self.rows, self.name = history(closes), name
+
+        def daily(self, tickers, start, end):
+            self.asked.append((tuple(tickers), start))
+            return {"AAA": self.rows} if "AAA" in tickers else {}
+
+    right, missed = [100, 101, 102, 101, 100, 101], [50, 50.5, 51, 50.5, 100, 101]
+    first, second = Fixed(missed, "alpaca"), Fixed(right, "yahoo")
+    both = WithBackup(first, second)
+    assert both.daily(["AAA"], LAST - timedelta(days=16), LAST)["AAA"][0]["c"] == 50 and not second.asked
+    assert both.daily(["AAA"], LAST - timedelta(days=900), LAST)["AAA"][0]["c"] == 100
+    assert both.rescaled == {"AAA": 1} and not both.used_backup
+    calm = WithBackup(Fixed(right, "alpaca"), quiet := Fixed(right, "yahoo"))
+    calm.daily(["AAA"], LAST - timedelta(days=900), LAST)
+    assert not quiet.asked                                       # no overnight jump: nothing to ask
+
+    class Down(Fixed):
+        def daily(self, *a):
+            raise ToolFailed("429")
+
+    alone = WithBackup(Fixed(missed, "alpaca"), Down(right, "yahoo"))
+    assert alone.daily(["AAA"], LAST - timedelta(days=900), LAST)["AAA"][0]["c"] == 50
 
 
 def fifteen(hour, minute, close, volume=1000.0, day=TODAY):
@@ -144,7 +198,7 @@ def test_alpaca_reads_every_page_whole_market_split_adjusted():
 
     source, calls = alpaca_with(answer)
     got = source.daily(["AAA", "BRK.B", "NONE"], date(2026, 11, 20), LAST)
-    assert calls[0]["feed"] == "sip" and calls[0]["adjustment"] == "split" and calls[0]["timeframe"] == "1Day"
+    assert calls[0]["feed"] == "sip" and calls[0]["adjustment"] == "split,spin-off" and calls[0]["timeframe"] == "1Day"
     assert calls[1]["page_token"] == "p2" and set(got) == {"AAA", "BRK.B"}
     # a Saturday's stray bar is dropped; the stamp is the session's open, as in the stored bars
     assert [b["t"] for b in got["AAA"]] == [open_ts(date(2026, 11, 27)), open_ts(LAST)]
@@ -548,6 +602,12 @@ def test_the_change_by_hand(tmp_path, monkeypatch, capsys, scale, listed, status
                                          {"id": "10", "name": "more", "symbols": ["NYSE:M"]}]}
         assert lists.Lists(tmp_path).get(bots)["symbols"] == ["NASDAQ:S1", "NASDAQ:HAND"]
         assert not shadow.read(tmp_path)["lists_pending"] and shadow.active("auto", tmp_path) == "market"
+    # the same work once more, after a fix: only once the source is ours
+    capsys.readouterr()
+    monkeypatch.setattr(lists, "remote_from_environment", lambda: None)
+    assert run.refetch_now(settings) == (0 if code == 0 else 1)
+    assert json.loads(capsys.readouterr().out)["status"] == ("done" if code == 0 else "not done")
+    assert not shadow.refetch_due(tmp_path)
 
 
 class FakeRemote:
