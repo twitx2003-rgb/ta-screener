@@ -989,8 +989,38 @@ def prices_check(settings) -> int:
         finnhub = companies.Finnhub(env["FINNHUB_API_KEY"])
         out["finnhub"] = tried(lambda: {t: finnhub.profile(t) is not None for t in ("AAPL", "TSM")})
     out["directory"] = tried(lambda: len(companies.directory()))
+    if _feed(settings) == "market" and symbols:          # TradingView's calls are few: never from here
+        out["passes"] = tried(lambda: _passes_check(settings, symbols[:60], now))
     print(json.dumps(out, indent=2))
     return 0
+
+
+def _passes_check(settings, symbols: list[str], now) -> dict:
+    """What the pre-market report and one pass of the live watch get from the source that
+    feeds the bot: their own fetches and the report's text. Nothing is sent or saved."""
+    import time as clock
+
+    from tascreen import alerts, explain, premarket
+    from tascreen.market_hours import live_session
+
+    cfg, tz, delays = settings.alerts, settings.market.timezone, settings.tradingview.rate_limit_delays
+    day = live_session(now, market_tz=tz, after_close_minutes=settings.live.after_close_minutes) or _target(settings)
+
+    async def fetch(session):
+        movers = await premarket.fetch_movers(session, settings.universe, delays, min_pct=cfg.premarket_min_pct,
+                                              min_volume=cfg.premarket_min_volume)
+        live = await alerts.fetch_live_prices(session, symbols, day, tz, concurrency=settings.bars.concurrency,
+                                              measure_delay=True)
+        return movers, await explain.fetch_indexes(session, delays), live
+
+    started = clock.monotonic()
+    movers, indexes, live = make_tradingview(settings).with_session(fetch)
+    line = explain.index_line(indexes, premarket=True) if indexes else ""
+    text = premarket.message("07:30", movers, [], cfg.premarket_min_pct, index_line=line)
+    return {"up": len(movers["up"]), "down": len(movers["down"]), "stale": movers["stale"], "thin": movers["thin"],
+            "index_funds": len(indexes), "index_line": bool(line), "report_letters": len(text),
+            "live_asked": len(symbols), "live_prices": len(live["prices"]), "live_failed": live["failed"],
+            "delay_min": live["delay_min"], "seconds": round(clock.monotonic() - started, 1)}
 
 
 def ci_list(settings) -> int:

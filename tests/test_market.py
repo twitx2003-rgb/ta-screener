@@ -330,7 +330,7 @@ def test_the_live_watch_prices_and_draws_from_it(tmp_path, monkeypatch):
     assert "Wire" in alerts.news_line(news["NASDAQ:AAA"])
 
 
-def test_the_pre_market_report_and_the_index_funds(tmp_path):
+def test_the_pre_market_report_and_the_index_funds(tmp_path, monkeypatch):
     symbols = ["NASDAQ:UP", "NYSE:DOWN", "NYSE:THIN", "NYSE:CALM"]
     source = FakeSource([s.split(":")[1] for s in symbols] + ["SPY", "QQQ", "IWM", "DIA"])
     close = {t: source.price(t, LAST) for t in source.tickers}
@@ -347,6 +347,12 @@ def test_the_pre_market_report_and_the_index_funds(tmp_path):
     assert got["stale"] == 0 and len(source.asked) == 1                     # one set of prices for both sides
     indexes = c.with_session(lambda s: explain.fetch_indexes(s, (0,)))
     assert explain.moves(indexes, premarket=True) == {"SPY": 2.0}
+    monkeypatch.setattr(run, "make_tradingview", lambda *a, **k: c)
+    monkeypatch.setattr(run, "_target", lambda s: LAST)
+    checked = run._passes_check(load_settings(), symbols, ny(8))            # prices.yml: counts, nothing sent
+    assert (checked["up"], checked["down"], checked["index_line"]) == (1, 1, True)
+    assert checked["live_prices"] == checked["live_asked"] == 4 and checked["report_letters"] > 100
+    assert all(isinstance(v, (int, float)) for v in checked.values())
 
     source.pre_market_volume = False                                        # Yahoo: refuse, never "no movers"
     with pytest.raises(ToolFailed):
