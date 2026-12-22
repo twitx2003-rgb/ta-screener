@@ -799,11 +799,8 @@ def _import_lists(settings, store) -> dict:
     were not copied yet, read from it one last time. Counts only."""
     from tascreen import setups_list
     from tascreen.market import lists, shadow
-    from tascreen.tv.data import fetch_in_session
 
-    cfg, delays = settings.setups_list, settings.tradingview.rate_limit_delays
-    payload = make_tradingview(settings, real=True).with_session(
-        lambda session: fetch_in_session(session, setups_list.LISTS, {}, delays=delays))
+    cfg, payload = settings.setups_list, _tradingviews_lists(settings)
     count = lists.import_rest(store.root, payload, cfg.id, set(setups_list.read(store.root).get("managed") or []),
                               lists.remote_from_environment())
     if not count:
@@ -826,6 +823,20 @@ def _tell_switched() -> None:
                    "מעכשיו מנהלים את הרשימות כאן: כתבו רשימה, הוסף NVDA או הסר NVDA.")
 
 
+def _tradingviews_lists(settings) -> dict:
+    """The lists as TradingView has them. Its spent calls are forgotten afterwards: they stop
+    every later call of the process, and those go to our own sources (2026-12-22: the change of
+    source fetched no bars)."""
+    from tascreen import setups_list
+    from tascreen.tv.data import fetch_in_session, quota_spent
+
+    try:
+        return make_tradingview(settings, real=True).with_session(lambda session: fetch_in_session(
+            session, setups_list.LISTS, {}, delays=settings.tradingview.rate_limit_delays))
+    finally:
+        quota_spent(None)
+
+
 def switch_now(settings) -> int:
     """GitHub Actions (switch.yml), by hand: the change of source today, not after good_nights
     nights (owner, 2026-12-22: "instead of at night, run it all now"). The lists are read from
@@ -836,7 +847,7 @@ def switch_now(settings) -> int:
     from tascreen.bars import BarsJob, update_all
     from tascreen.market import lists, shadow
     from tascreen.store import Store
-    from tascreen.tv.data import QuotaExhausted, RateLimited, fetch_in_session
+    from tascreen.tv.data import QuotaExhausted, RateLimited
 
     store, target, out = Store(settings.data_dir), _target(settings), {}
 
@@ -850,8 +861,7 @@ def switch_now(settings) -> int:
         cfg, delays = settings.setups_list, settings.tradingview.rate_limit_delays
         pending = False
         try:
-            payload = make_tradingview(settings).with_session(
-                lambda session: fetch_in_session(session, setups_list.LISTS, {}, delays=delays))
+            payload = _tradingviews_lists(settings)
         except (QuotaExhausted, RateLimited) as exc:
             # today's calls are spent: his main list and the bot's as last kept; the rest are
             # read by the first nightly run that has a call (_import_lists)

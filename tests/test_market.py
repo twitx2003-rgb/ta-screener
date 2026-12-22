@@ -26,7 +26,7 @@ from tascreen.market.client import MarketClient
 from tascreen.market.http import Http
 from tascreen.market.sources import Alpaca, Source, WithBackup, Yahoo, from_environment, open_ts
 from tascreen.store import Store
-from tascreen.tv.data import QuotaExhausted, RateLimited, ToolFailed
+from tascreen.tv.data import QuotaExhausted, RateLimited, ToolFailed, quota_back, quota_spent
 
 NY = ZoneInfo("America/New_York")
 LAST = date(2026, 11, 30)            # a Monday
@@ -506,6 +506,7 @@ def test_the_change_by_hand(tmp_path, monkeypatch, capsys, scale, listed, status
     class Old:
         def with_session(self, work):
             if str(listed).startswith("spent"):
+                quota_spent(datetime.now(timezone.utc) + timedelta(hours=9))     # as a real answer does
                 raise QuotaExhausted("no calls left today")
             return payload
 
@@ -527,6 +528,7 @@ def test_the_change_by_hand(tmp_path, monkeypatch, capsys, scale, listed, status
         alerts.use_own_data(False)
     text = capsys.readouterr().out
     out = json.loads(text)
+    assert quota_back() is None                          # or our own source would not be asked either
     assert out["status"] == status and (code == 0) is (status == "switched"), out
     assert shadow.active("auto", tmp_path) == ("market" if code == 0 else "tradingview")
     assert "NASDAQ" not in text                                      # counts only: a public log
