@@ -189,6 +189,33 @@ def test_the_watch_list_and_a_crossing_told_once(tmp_path):
     assert "לא סופי עד הסגירה" in text and "11:40 שעון ניו יורק" in text and "DB</a>" in text
 
 
+def test_a_skipped_pattern_is_not_sent_but_stays_in_the_scan():
+    """Owner, 2026-12-22: three patterns whose stocks did worse than the average one."""
+    view = _view()
+    every = bullish_breakouts(view, lambda s: None, {})
+    gone = every[0]["pattern"]
+    left = bullish_breakouts(view, lambda s: None, {}, skip=(gone,))
+    names = lambda found: [(b["symbol"], b["pattern"]) for b in found]  # noqa: E731
+    assert names(left) == [n for n in names(every) if n[1] != gone] and len(left) < len(every)
+    verge = on_the_verge(view, 5.0)
+    assert verge and not on_the_verge(view, 5.0, tuple({v["pattern"] for v in verge}))
+    assert gone in set(view.detections["pattern"])
+
+
+def test_the_configured_skips_are_real_patterns_everywhere(tmp_path, monkeypatch):
+    import run
+    from tascreen.patterns.rules import load_rules
+    from tascreen.store import Store
+
+    settings = run.load_settings()
+    skip = set(settings.alerts.skip_patterns)
+    assert skip and skip <= set(load_rules().chart) and skip <= set(settings.setups_list.exclude_patterns)
+    store = Store(tmp_path)
+    assert run._alert_patterns(settings, store) == set(load_rules().chart) - skip            # no ledger: all the rest
+    monkeypatch.setattr("tascreen.alerts.proven_patterns", lambda *a: {"double_bottom", "flag"})
+    assert run._alert_patterns(settings, store) == {"flag"}
+
+
 def test_only_proven_patterns_a_clear_crossing_and_variety(tmp_path):
     from tascreen.alerts import live_crossings, proven_patterns, watch_list
     from scan_setup import LIVE_PRICE

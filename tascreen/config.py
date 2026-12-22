@@ -249,6 +249,9 @@ class AlertsSettings:
     # of the time; in the session, the price at least `live_min_above_pct` above the line,
     # and at most `live_per_pattern` alerts of one pattern a session
     min_success_pct: float = 35.0
+    # Patterns the group never hears about (owner, 2026-12-22, after the review): their stocks did
+    # worse than the average stock afterwards. The scan and the ledger go on following them.
+    skip_patterns: tuple[str, ...] = ()
     live_min_above_pct: float = 0.5
     live_per_pattern: int = 2
     # Big moves before the open (tascreen/premarket.py; owner, 2026-09-28): 07:30, 08:30
@@ -263,6 +266,7 @@ class AlertsSettings:
             object.__setattr__(self, name, float(getattr(self, name)))
         for name in ("top_analyses", "live_max_symbols", "far_every", "live_per_pattern"):
             object.__setattr__(self, name, int(getattr(self, name)))
+        object.__setattr__(self, "skip_patterns", tuple(self.skip_patterns or ()))
         if not 1 <= self.far_every <= 6:
             raise ConfigError("alerts.far_every must be 1..6")
         if not 0 < self.verge_pct <= 10:
@@ -292,7 +296,7 @@ class XNewsSettings:
     # Breaking Wall Street news from X accounts the owner chose (tascreen/xnews.py;
     # owner's request 2026-09-27): Claude picks what matters, the bot sends a Hebrew summary.
     enabled: bool = True
-    until: str = "2026-12-27"          # the owner asked for three months; after it, one notice and silence
+    until: str = ""                    # the last day (YYYY-MM-DD): after it one notice, then silence; "": no end
     accounts: tuple = ()
     # where the posts come from (owner, 2026-12-22): "bluesky" (free, tascreen/bsky.py; twitterapi.io,
     # the X reader, shut down for good on 2026-12-19) or "x" (a twitterapi.io-shaped paid reader)
@@ -335,11 +339,12 @@ class XNewsSettings:
 
         from .xnews import account_name
 
+        object.__setattr__(self, "until", str(self.until or "").strip())
         try:
-            date.fromisoformat(str(self.until))
+            if self.until:
+                date.fromisoformat(self.until)
         except ValueError:
-            raise ConfigError(f"xnews.until must be a YYYY-MM-DD date, got '{self.until}'") from None
-        object.__setattr__(self, "until", str(self.until))
+            raise ConfigError(f"xnews.until must be a YYYY-MM-DD date or empty, got '{self.until}'") from None
         raw = self.accounts or ()
         if isinstance(raw, str) or not isinstance(raw, (list, tuple)):
             raise ConfigError("xnews.accounts must be a list of X account names")
@@ -573,21 +578,25 @@ class FlowSettings:
     opp_max_risk_pct: float = 8.0        # the exit at most this far under the close
     opp_per_night: int = 8               # new ones a night (an album holds ten)
     # Owner, 2026-11-18: "more stocks each time, and more popular ones": a stock worth at least
-    # this much (USD) counts as passing for the opportunities and the list when it is in the
-    # uptrend template, without the other checks (0: none). See tascreen/opportunities.py.
+    # this much (USD) comes first among the opportunities, and counts as passing for the list (and
+    # in the wide gate) when it is in the uptrend template, without the other checks (0: none).
     popular_min_cap: float = 5.0e10
     opp_per_industry: int = 2
     opp_repeat_sessions: int = 10        # one sent is not sent again for this many sessions
-    # Which stocks the filter lets through. "strict": the whole filter (and, for the
-    # opportunities and the list, the popular ones). "wide" (owner, 2026-11-24: "send more
-    # setups"; the strict filter left one candidate a night in a weak market): also a stock in
-    # the uptrend template, or rated at least rs_min, without the other checks.
+    # Which stocks the filter lets through. "strict": the whole filter (and, for the list, the
+    # popular ones). "wide" (owner, 2026-11-24: "send more setups"; the strict filter left one
+    # candidate a night in a weak market): also a stock in the uptrend template, or rated at
+    # least rs_min, without the other checks.
     gate: str = "strict"
+    # The opportunities' own gate (owner, 2026-12-22, after the review: a few, the whole filter
+    # only): "strict", nothing but the passing stocks, or "wide".
+    opp_gate: str = "strict"
 
     def __post_init__(self):
         object.__setattr__(self, "benchmark", str(self.benchmark).strip())
-        if self.gate not in ("strict", "wide"):
-            raise ConfigError('flow.gate must be "strict" or "wide"')
+        for name in ("gate", "opp_gate"):
+            if getattr(self, name) not in ("strict", "wide"):
+                raise ConfigError(f'flow.{name} must be "strict" or "wide"')
         for name in ("rs_min", "steady_r2", "ud_min", "near_high_pct", "above_low_pct", "group_top_share",
                      "opp_max_over_50_atr", "opp_max_over_20_atr", "opp_touch_atr", "opp_max_risk_pct",
                      "popular_min_cap"):

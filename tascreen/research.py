@@ -475,10 +475,11 @@ def evening_report(store: Store, view: ScanView, cfg, *, bot: Any, min_cases: in
     if sent.get("evening"):
         return {"status": "already sent"}
     rates = alerts.hit_rates(store.read_ledger(), min_cases)
-    breakouts = alerts.bullish_breakouts(view, store.read_bars, rates, days=recent_days)
+    breakouts = alerts.bullish_breakouts(view, store.read_bars, rates, days=recent_days, skip=cfg.skip_patterns)
     # the setups: forming patterns up to watch_pct below their line (owner, 2026-09-30: "a
     # really good setup"; verge_pct alone gave one candidate)
-    verge = [{**v, "hit_rate": rates.get(v["pattern"])} for v in alerts.on_the_verge(view, cfg.watch_pct)]
+    verge = [{**v, "hit_rate": rates.get(v["pattern"])}
+             for v in alerts.on_the_verge(view, cfg.watch_pct, cfg.skip_patterns)]
     try:
         result = run(breakouts, verge)
     except Exception as exc:                        # UsageLimit, ProviderError, a bug: never a lost day

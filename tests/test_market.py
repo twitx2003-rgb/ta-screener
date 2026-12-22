@@ -441,6 +441,7 @@ def test_a_list_message_end_to_end(tmp_path, monkeypatch, capsys):
     event.write_text(json.dumps({"inputs": {"text": "הוסף NVDA"}}), encoding="utf-8")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     settings = load_settings()
+    object.__setattr__(settings.prices, "source", "auto")
 
     assert run.ci_list(settings) == 0 and "טריידינגוויו" in said[-1][1]          # before the change of source
     github.files[("main", "data/prices.json")]["active"] = "market"
@@ -584,6 +585,7 @@ def test_the_source_changes_after_three_good_nights_in_a_row(tmp_path):
 def test_the_change_by_hand(tmp_path, monkeypatch, capsys, scale, listed, status):
     store, symbols, _ = stored_universe(tmp_path)
     settings = load_settings()
+    object.__setattr__(settings.prices, "source", "auto")
     object.__setattr__(settings.paths, "data", str(tmp_path))
     object.__setattr__(settings.paths, "logs", str(tmp_path / "logs"))
     object.__setattr__(settings.flow, "enabled", False)
@@ -686,7 +688,9 @@ def test_what_makes_a_night_not_good(tmp_path):
 def test_the_settings_follow_the_source(tmp_path, monkeypatch):
     settings = load_settings()
     object.__setattr__(settings.paths, "data", str(tmp_path))
-    assert settings.prices.source == "auto" and run.with_feed(settings) is settings
+    assert settings.prices.source == "market"               # said in config.yaml: the news loop has no state file
+    object.__setattr__(settings.prices, "source", "auto")
+    assert run.with_feed(settings) is settings
     shadow.path(tmp_path).write_text(json.dumps({"active": "market", "refetch": True}), encoding="utf-8")
     try:
         own = run.with_feed(settings)
@@ -702,6 +706,7 @@ def test_the_settings_follow_the_source(tmp_path, monkeypatch):
 
 def test_the_tick_compares_and_a_failure_never_fails_the_night(tmp_path, monkeypatch):
     settings = load_settings()
+    object.__setattr__(settings.prices, "source", "auto")
     object.__setattr__(settings.paths, "data", str(tmp_path / "data"))
     object.__setattr__(settings.paths, "logs", str(tmp_path / "logs"))
     for section, key in (("flow", "enabled"), ("alerts", "enabled"), ("setups_list", "enabled"), ("research", "enabled")):

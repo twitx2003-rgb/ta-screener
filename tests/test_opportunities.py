@@ -203,6 +203,18 @@ def test_the_evening_sends_them_once_and_puts_them_on_the_list(tmp_path, monkeyp
     assert len(bot.texts) == 1
 
 
+def test_a_night_without_one_says_so_once(tmp_path, monkeypatch):
+    from tascreen import alerts, flow
+
+    bot = _Bot()
+    run, settings, store, client, calls = _evening(tmp_path, monkeypatch, bot)
+    flow.save(tmp_path, {**flow.read(tmp_path, DAY.isoformat()), "passing": []})       # none passes it all
+    alerts.write_sent(store, DAY, {"evening": {"picks": 0}})
+    assert run._opportunities(settings, store, DAY, client) == {"found": 0, "sent": 0, "listed": 0}
+    assert len(bot.texts) == 1 and "אין הזדמנות חדשה" in bot.texts[0] and not bot.albums and not calls
+    assert run._opportunities(settings, store, DAY, client)["status"] == "already sent" and len(bot.texts) == 1
+
+
 def test_the_night_after_does_not_send_them_again(tmp_path, monkeypatch):
     from tascreen import alerts, flow
 
@@ -232,16 +244,22 @@ def test_a_list_failure_still_sends_without_claiming_the_list(tmp_path, monkeypa
     assert len(later) == 4 and {v["kind"] for v in later.values()} == {"opp"}
 
 
-def test_big_stocks_on_the_looser_bar_are_found_first_and_marked():
-    stocks = {"NASDAQ:SMALL": {"ticker": "SMALL", "rs": 95, "industry": "A"},
-              "NASDAQ:BIG": {"ticker": "BIG", "rs": 72, "industry": "B", "big": True}}
-    snap = {**_snap(**stocks), "passing": ["NASDAQ:SMALL"], "popular": ["NASDAQ:BIG"]}
-    found = opportunities.find(snap, lambda s: _pullback(), CFG, break_atr=0.5)
-    assert [o["symbol"] for o in found] == ["NASDAQ:BIG", "NASDAQ:SMALL"]
-    assert found[0]["popular"] and not found[1]["popular"]
-    text = opportunities.message(DAY, found, listed=False)
-    assert text.count(opportunities.POPULAR_MARK) == 1 and opportunities.POPULAR_MARK in opportunities.caption(found[0])
-    old = opportunities.find(_snap(**stocks), lambda s: _pullback(), CFG, break_atr=0.5)    # a map from before
+def test_only_the_whole_filter_unless_the_wide_gate_is_asked_for():
+    """Owner, 2026-12-22: only stocks that pass it all; a big one that passes still comes first."""
+    stocks = {"NASDAQ:SMALL": {"ticker": "SMALL", "rs": 95, "industry": "A", "missing": []},
+              "NASDAQ:GIANT": {"ticker": "GIANT", "rs": 85, "industry": "C", "big": True, "missing": []},
+              "NASDAQ:BIG": {"ticker": "BIG", "rs": 72, "industry": "B", "big": True, "missing": ["rs", "group"]}}
+    snap = {**_snap(**stocks), "passing": ["NASDAQ:GIANT", "NASDAQ:SMALL"], "popular": ["NASDAQ:BIG"]}
+    find = lambda cfg, snap=snap: opportunities.find(snap, lambda s: _pullback(), cfg, break_atr=0.5)  # noqa: E731
+    assert [o["ticker"] for o in find(CFG)] == ["GIANT", "SMALL"] and not any(o["popular"] for o in find(CFG))
+    assert opportunities.POPULAR_MARK not in opportunities.message(DAY, find(CFG), listed=False)
+    wide = replace(CFG, opp_gate="wide")
+    found = find(wide)
+    assert [o["ticker"] for o in found] == ["GIANT", "BIG", "SMALL"] and [o["popular"] for o in found] == [False, True, False]
+    text = opportunities.message(DAY, found, listed=False, gate="wide")
+    assert text.count(opportunities.POPULAR_MARK) == 1 and opportunities.POPULAR_MARK in opportunities.caption(found[1])
+    assert "את כל המסנן" in opportunities.message(DAY, found, listed=False) and "את כל המסנן" not in text
+    old = find(wide, _snap(**stocks))                                                        # a map from before
     assert {o["symbol"] for o in old} == set(stocks) and not any(o["popular"] for o in old)
 
 

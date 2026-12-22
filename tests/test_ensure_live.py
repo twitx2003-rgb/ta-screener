@@ -63,6 +63,7 @@ def test_the_nightly_run_is_started_only_when_due_and_no_run_succeeded(monkeypat
     started, given = [], []
     monkeypatch.setattr(github, "dispatch", lambda wf, inputs: given.append(inputs) or started.append(wf) or 204)
     settings = run.load_settings()
+    object.__setattr__(settings.prices, "source", "tradingview")
     monday_1700_ny = datetime(2026, 1, 5, 22, 0, tzinfo=timezone.utc)      # the scheduled time's turn
     monday_night = datetime(2026, 1, 6, 6, 0, tzinfo=timezone.utc)         # 01:00 New York
     tuesday_0730_ny = datetime(2026, 1, 6, 12, 30, tzinfo=timezone.utc)    # the live watch's turn
@@ -90,6 +91,21 @@ def test_the_nightly_run_is_started_only_when_due_and_no_run_succeeded(monkeypat
     monkeypatch.setattr(github, "runs_since", lambda wf, since: [])
     run.ensure_nightly(settings, now=friday_night)
     assert started == ["run.yml", "run.yml"]
+
+
+def test_with_our_own_sources_the_nightly_run_starts_right_after_the_close(monkeypatch, capsys):
+    """Owner, 2026-12-22: the evening report around midnight in Israel, not after two."""
+    import run
+
+    started = []
+    monkeypatch.setattr(github, "dispatch", lambda wf, inputs: started.append(wf) or 204)
+    monkeypatch.setattr(github, "runs_since", lambda wf, since: [])
+    settings = run.load_settings()
+    assert settings.prices.source == "market"
+    run.ensure_nightly(settings, now=datetime(2026, 1, 5, 21, 25, tzinfo=timezone.utc))      # 16:25 New York
+    assert started == []
+    run.ensure_nightly(settings, now=datetime(2026, 1, 5, 21, 31, tzinfo=timezone.utc))      # 23:31 in Israel
+    assert started == ["run.yml"]
 
 
 def test_a_failed_nightly_run_is_tried_again_only_after_a_gap(monkeypatch, capsys):

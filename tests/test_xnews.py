@@ -195,6 +195,7 @@ def test_after_three_months_the_owner_is_told_once_and_nothing_is_read(tmp_path)
     kw = dict(until="2026-01-05", state_path=tmp_path / "state.json", send=sent.append)
     assert not xnews.past_end(now=NOW, **kw) and sent == []                   # the last day still runs
     later = datetime(2026, 1, 6, 10, 0, tzinfo=timezone.utc)
+    assert not xnews.past_end(now=later, **{**kw, "until": ""}) and sent == []        # no end date
     assert xnews.past_end(now=later, **kw) and xnews.past_end(now=later, **kw)
     assert sent == [xnews.ENDED_TEXT]
     with pytest.raises(ConfigError):

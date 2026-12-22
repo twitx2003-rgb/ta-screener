@@ -4,10 +4,10 @@ the stocks that pass the money-flow filter (tascreen/flow.py) and are back on a 
 instead of running far above it.
 
 A stock is one when, at its last close:
-- it passes the money-flow filter (the owner's strict one: template, steady, rating, volume,
-  a leading group); or (owner, 2026-11-18: "more stocks each time, and more popular ones") it
-  is big, worth at least `flow.popular_min_cap`, and in the uptrend template (the map's
-  `popular`);
+- it passes the whole money-flow filter (template, steady, rating, volume, a leading group):
+  `flow.opp_gate` "strict" (owner, 2026-12-22, after the review of what was sent). "wide"
+  (2026-11-24 to 2026-12-22) also takes a stock in the uptrend template or rated at least
+  `rs_min`, and so the big ones of 2026-11-18 (the map's `popular`);
 - it is not stretched: at most `opp_max_over_50_atr` ATRs over its 50-day average (the
   analyst's own stretch line, analyst/rules.yaml `stretch_atr`);
 - it stands on a rising average: the 20-day (the close on or over it, at most
@@ -39,7 +39,8 @@ Every evening after the report (run._opportunities): the best `opp_per_night` ne
 big ones first, then the highest rating, at most `opp_per_industry` an industry, none sent as one in the last
 `opp_repeat_sessions` sessions nor sent tonight as a pick or an alert) go to the group: one
 message with the list, then a chart each (candles, the 20- and 50-day averages, the exit); and
-into the bot's TradingView list at once (kind "opp", standing on its average).
+into the bot's list at once (kind "opp", standing on its average). A night without one says so
+in a line (`none_message`): the whole filter leaves few, and silence looks like a fault.
 """
 from __future__ import annotations
 
@@ -52,7 +53,7 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
-from . import alerts
+from . import alerts, flow
 from .alerts import _link, _price
 from .indicators import atr as atr_series
 
@@ -60,8 +61,8 @@ log = logging.getLogger(__name__)
 
 MIN_BARS = 60
 STUDY_NOTE = ("בבדיקה על כ-17 החודשים האחרונים (רק מניות שעדיין נסחרות, אז התוצאה מחמיאה): כ-3 מכל 4 הגיעו "
-              "לנקודת היציאה בתוך חודש, והרווח בא מהשליש שהמשיך לעלות. המניות הגדולות במסנן המקל הרוויחו "
-              "ביחס לסיכון בערך כמו אלה שעוברות את המסנן המלא. מאז פברואר השיטה לא הרוויחה. לא ייעוץ השקעות.")
+              "לנקודת היציאה בתוך חודש, והרווח בא מהמעטות שהמשיכו לעלות. מאז פברואר השיטה לא הרוויחה. "
+              "לא ייעוץ השקעות.")
 POPULAR_MARK = " · מניה גדולה, מסנן מקל"
 
 
@@ -102,16 +103,17 @@ def of(bars: pd.DataFrame | None, cfg) -> dict[str, Any] | None:
 
 
 def find(snap: dict[str, Any], bars_of: Callable[[str], pd.DataFrame | None], cfg, *,
-         break_atr: float, among: set[str] | None = None) -> list[dict[str, Any]]:
-    """Every opportunity among tonight's passing stocks and the big ones in an uptrend
-    (`popular`), the big ones first, then the highest rating (then the nearest exit). Each also
-    carries the map's ticker, groups, rating and distance from the high, whether it is big and
-    whether it came in on the looser bar (`popular`), its exit (`stop`) and how far under the
-    close that is (`risk_pct`)."""
+         break_atr: float) -> list[dict[str, Any]]:
+    """Every opportunity among the stocks `cfg.opp_gate` lets in, the big ones first, then the
+    highest rating (then the nearest exit). Each also carries the map's ticker, groups, rating
+    and distance from the high, whether it is big and whether it came in on the looser bar
+    (`popular`, the wide gate only), its exit (`stop`) and how far under the close that is
+    (`risk_pct`)."""
     stocks = snap.get("stocks") or {}
     popular = set(snap.get("popular") or [])
+    among = flow.wide(snap) if cfg.opp_gate == "wide" else flow.passing(snap)
     out = []
-    for symbol in sorted(among if among is not None else set(snap.get("passing") or []) | popular):
+    for symbol in sorted(among or ()):
         o = of(bars_of(symbol), cfg)
         if o is None:
             continue
@@ -174,14 +176,22 @@ def caption(o: dict[str, Any]) -> str:
             f"{what(o)}\n{exit_line(o)}")
 
 
-def message(day: date, chosen: list[dict], *, listed: bool) -> str:
-    """The evening's list for the group (HTML). `listed`: all of them are on the bot's
-    TradingView list (the line says so only then)."""
+# what the stocks have in common, by flow.opp_gate: most of what the wide one sends misses a part
+# of the filter, so the line must not promise it all
+WHO = {"strict": "מניות שעוברות את כל המסנן: מגמה עולה ויציבה, חזקות יותר מרוב השוק, יותר מסחר בימי עלייה "
+                 "וענף מוביל. הן חזרו לממוצע עולה במקום לרוץ רחוק ממנו: ",
+       "wide": "מניות במגמה עולה, או חזקות יותר מרוב השוק, שחזרו לממוצע עולה במקום לרוץ רחוק ממנו: "}
+
+
+def none_message(day: date) -> str:
+    return f"🎯 <b>הזדמנויות · {day:%d/%m}</b>\nהערב אין הזדמנות חדשה שעוברת את כל המסנן."
+
+
+def message(day: date, chosen: list[dict], *, listed: bool, gate: str = "strict") -> str:
+    """The evening's list for the group (HTML). `listed`: all of them are on the bot's list
+    (the line says so only then). `gate`: flow.opp_gate."""
     lines = [f"🎯 <b>הזדמנויות · מניות חזקות שלא מתוחות · {day:%d/%m}</b>",
-             # true of both gates (flow.gate): most of what the wide one sends misses a part of the
-             # money-flow filter, which this line used to promise
-             "מניות במגמה עולה, או חזקות יותר מרוב השוק, שחזרו לממוצע עולה במקום לרוץ רחוק ממנו: "
-             "נקודת היציאה קרובה, והסיכון קטן יותר."]
+             WHO[gate] + "נקודת היציאה קרובה, והסיכון קטן יותר."]
     for n, o in enumerate(chosen, 1):
         lines += ["", f"{n}. {_link(o['symbol'])} · {html.escape(_group(o))} · חוזק יחסי {o['rs']}"
                       f"{POPULAR_MARK if o.get('popular') else ''}",

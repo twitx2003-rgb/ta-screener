@@ -185,7 +185,8 @@ def test_the_tick_sends_the_breakout_report_once_and_logs_counts_only(tmp_path, 
                                       "intraday_held", "intraday_fell", "charts", "charts_missing"}
     run.ci_tick(settings, None, None)
     summary = json.loads((settings.log_dir / "ci_summary.json").read_text(encoding="utf-8"))
-    assert summary["alerts"] == {"status": "already sent"} and len(sent) == 1
+    # the report once, and once the line that no stock passed the whole filter
+    assert summary["alerts"] == {"status": "already sent"} and len(sent) == 2 and "אין הזדמנות חדשה" in sent[1]
 
 
 def test_without_a_bot_the_tick_only_says_so(tmp_path, monkeypatch):

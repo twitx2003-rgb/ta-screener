@@ -131,8 +131,10 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   the home PC runs
   nothing. Workflows share the concurrency group `state` (a newer queued run cancels a
   pending one):
-  - `run.yml`: nightly 21:40 UTC Mon-Fri, catch-ups 01:10 / 05:10 UTC Tue-Sat (update,
-    scan, alerts, webhook deploy);
+  - `run.yml`: the nightly (update, scan, alerts, webhook deploy), started by the news loop's
+    guard from 15 min after the session's data settles (16:30 New York, 23:30 in Israel; owner,
+    2026-12-22: the report around midnight; 135 min with TradingView, `NIGHTLY_FROM`); the crons
+    (21:40, 01:10, 05:10 UTC) come hours late and only catch up;
   - `live.yml`: from 07:25 New York, the pre-market reports (07:30, 08:30, 09:15;
     `tascreen/premarket.py`, with the market explainer `tascreen/explain.py`), then breakout
     crossings and sharp index moves during the session (Telegram);
@@ -141,7 +143,7 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
     free public API, `tascreen/bsky.py`, `xnews.source`: twitterapi.io, the paid X reader, shut
     down for good on 2026-12-19 with HTTP 410, and three days passed with no news), `--ensure-live`
     starts live.yml if it is missing, and `--ensure-nightly` starts run.yml when no run since
-    the close succeeded (18:30-07:00 New York, at most 3 failures; 2026-10-07) (`tascreen/xnews.py`;
+    the close succeeded (16:30-07:00 New York, at most 3 failures; 2026-10-07) (`tascreen/xnews.py`;
     own group `xnews`, seen ids on the state repo's `xnews` branch);
   - `analyst.yml`: one analysis on request (the Telegram bot dispatches it);
   - `ask.yml`: a market question asked in Telegram (owner, 2026-12-10): the webhook starts it
@@ -274,6 +276,12 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   "sent"); they may still be sent on a later night. The touch of the average is for going in, not
   for staying. So a stock that runs away from its average leaves the list even while it works;
   it can come back at the average. `sync` counts `others`: symbols the bot did not add.
+- Fewer and stricter (owner, 2026-12-22, after the review of what was sent since September, "do
+  it all"): at most 5 opportunities a night, only stocks that pass the whole filter (`flow.opp_gate`
+  "strict"; `flow.gate` "wide" still rules the evening research, the live watch and the list); a
+  night without one says so in a line. Three patterns whose stocks did worse than the average stock
+  are not sent anywhere (`alerts.skip_patterns`, the same in `setups_list.exclude_patterns`); the
+  scan and the ledger go on following them.
 - Popular stocks (owner, 2026-11-18: "more stocks each time, and more popular ones"): after the
   first nights about 3 opportunities a night went out, about 1 of them big; most big stocks fail
   the strict filter. Now a stock worth `flow.popular_min_cap` ($50B) or more in the trend template

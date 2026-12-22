@@ -26,7 +26,9 @@ prices:
   # Yahoo behind it, Finnhub for new listings); "auto": TradingView goes on feeding the bot
   # while every night is compared with our own sources, and after good_nights good nights in
   # a row the bot moves over by itself. The way back at any time: "tradingview".
-  source: "auto"
+  # Ours since 2026-12-22 (switch.yml), and said here too: the news loop does not hold
+  # data/prices.json, and without that file "auto" would mean TradingView again.
+  source: "market"
   good_nights: 3
   delay_minutes: 16          # the free plan holds back the latest 15 minutes
   live_interval_minutes: 5   # with our own sources: a price pass every 5 minutes in the session
@@ -137,6 +139,11 @@ alerts:
   # flags stay out (owner, 2026-09-30: "no breakout messages at all"). The live watch and
   # the evening research team both use it; at most live_per_pattern of one a session.
   min_success_pct: 25
+  # Owner, 2026-12-22, after the review ("do it all"): these three are not sent any more, neither
+  # in the evening, nor in the session, nor before the open, nor on the bot's list (setups_list
+  # exclude_patterns). In our ledger, 20 sessions after the breakout, their stocks did worse than
+  # the average stock did in the same weeks. The scan goes on following them.
+  skip_patterns: ["cup_with_handle", "double_bottom", "symmetrical_triangle"]
   live_min_above_pct: 0.5    # in the session: the price this far above the line, not a touch
   live_per_pattern: 2        # alerts of one pattern a session, at most
   # Big moves before the open (owner, 2026-09-28): at 07:30, 08:30 and 09:15 New York
@@ -153,7 +160,9 @@ xnews:
   # twitterapi.io (paid per post read), Claude picks only what matters for Wall Street,
   # and the bot sends a short Hebrew summary with a link. Account names without the @.
   enabled: true
-  until: "2026-12-27"        # three months (owner, 2026-09-27); after it: one notice, then nothing
+  # no end date (owner, 2026-12-22; until then: three months from 2026-09-27). A date here
+  # (YYYY-MM-DD) is the last day: after it one notice, then nothing
+  until: ""
   # The owner's list (2026-09-27), cleaned 2026-10-06 (owner: "remove the pages that hardly
   # post news"): only accounts with at least one pick in a week of runs stay, so the whole
   # list fits one search call (xnews.QUERY_ACCOUNTS). Removed, none picked in that week:
@@ -297,7 +306,8 @@ setups_list:
   min_breakout_volume: 1.5
   entry_sessions: 2
   keep_sessions: 10
-  exclude_patterns: ["rising_wedge", "falling_wedge"]
+  # the wedges (owner, 2026-10-05), and the three patterns that are not sent (alerts.skip_patterns)
+  exclude_patterns: ["rising_wedge", "falling_wedge", "cup_with_handle", "double_bottom", "symmetrical_triangle"]
   workers: 4
   # Owner, 2026-10-06: at least min_size stocks; when the setups above are fewer, the same
   # setups fill in on volume that is not weak (fill_bounce_volume) up to fill_sessions back.
@@ -339,14 +349,18 @@ flow:
   # 50-day; every evening to the group with a chart each, and into the bot's TradingView list.
   opportunities: true
   opp_max_risk_pct: 8        # the exit at most 8% under the close
-  opp_per_night: 15          # new ones a night (2026-11-18: 10; 2026-11-24: more, two albums)
+  # Owner, 2026-12-22, after the review of what was sent ("do it all"): at most 5 new ones a
+  # night, and only stocks that pass the whole filter (2026-11-24: 15 a night on the wide gate;
+  # 27 of the 119 sent then passed it all, and the group got more names than it could follow)
+  opp_per_night: 5
+  opp_gate: "strict"
   # Owner, 2026-11-18 ("more stocks each time, and more popular ones"): a stock worth $50B or
-  # more counts as passing for the opportunities and the list when it is in an uptrend (the
-  # trend template), without the rating, steadiness, volume and group checks. The study is in
-  # tascreen/opportunities.py. The evening research and the live watch keep the strict filter.
+  # more comes first among the opportunities, and counts as passing for the list when it is in
+  # an uptrend (the trend template), without the rating, steadiness, volume and group checks.
   popular_min_cap: 5.0e10
   opp_per_industry: 2
   opp_repeat_sessions: 10    # one sent is not sent again for two weeks
   # Owner, 2026-11-24 ("send more setups"): the strict filter left one candidate a night in a weak
-  # market; "wide" also lets in a stock in an uptrend or rated at least rs_min (tascreen/flow.py)
+  # market; "wide" also lets in a stock in an uptrend or rated at least rs_min (tascreen/flow.py).
+  # For the evening research, the live watch and the list; the opportunities have opp_gate.
   gate: "wide"

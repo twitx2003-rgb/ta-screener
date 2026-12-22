@@ -1192,8 +1192,7 @@ def _opportunities(settings, store, target, client=None) -> dict:
             back += 1
             skip |= set(alerts.read_sent(store, day).get("opportunities") or {})
     ok = _pickable(settings)
-    among = flow.wide(snap) if cfg.gate == "wide" else None
-    found = [o for o in opportunities.find(snap, store.read_bars, cfg, among=among,
+    found = [o for o in opportunities.find(snap, store.read_bars, cfg,
                                            break_atr=float(analyst_rules()["support_break_atr"])) if ok(o["symbol"])]
     chosen = opportunities.choose(found, skip=skip, per_night=cfg.opp_per_night, per_industry=cfg.opp_per_industry)
     record, listed = {o["symbol"]: opportunities.saved(o) for o in chosen}, 0
@@ -1202,13 +1201,15 @@ def _opportunities(settings, store, target, client=None) -> dict:
         listed = _list_add(settings, client or make_tradingview(settings), store, target, new, "opportunities")
         have = {e["symbol"] for e in setups_list.read(store.root).get("entries") or []}
         try:
-            bot.send(opportunities.message(target, chosen, listed=set(record) <= have), html=True)
+            bot.send(opportunities.message(target, chosen, listed=set(record) <= have, gate=cfg.opp_gate), html=True)
             pictures = opportunities.photos(chosen, store.read_bars, alerts.default_png)
             if pictures:
                 bot.send_album(pictures)
         except ScreenerError as exc:
             log.warning("the opportunities were not sent: %s", exc)
             return {"status": "failed", "error": type(exc).__name__, "found": len(found), "listed": listed}
+    else:
+        bot.send(opportunities.none_message(target), html=True)
     alerts.write_sent(store, target, {**sent, "opportunities": record})
     push_token_file(alerts.sent_path(store, target), "opportunities sent")      # never twice, even if the run dies
     return {"found": len(found), "sent": len(chosen), "listed": listed}
@@ -1310,9 +1311,8 @@ def _setups_list(settings, store, target, client=None, owner=None) -> dict:
                 s for s in extra if (m := flow.stock_metrics(store.read_bars(s), settings.flow)) and m["template"]}
             list_counts = {**list_counts, "flow_passing": len(symbols)}
             if settings.flow.opportunities:
-                among = flow.wide(snap) if settings.flow.gate == "wide" else None
                 others = setups_list.opp_setups(view.day.isoformat(), [o for o in opportunities.find(
-                    snap, store.read_bars, settings.flow, among=among,
+                    snap, store.read_bars, settings.flow,
                     break_atr=float(analyst_rules()["support_break_atr"])) if ok(o["symbol"])])
         found, counts = setups_list.find_setups(store.root, symbols, cfg, weak_market=weak)
         sent = {s: x for s, x in _sent_recommendations(settings, store, target, passing,
@@ -1524,6 +1524,16 @@ def _market_moves(settings) -> dict:
         return {}
 
 
+def _alert_patterns(settings, store) -> set[str]:
+    """The patterns the group hears about: the proven ones (alerts.proven_patterns; all of them
+    without a ledger) but `alerts.skip_patterns`."""
+    from tascreen import alerts
+    from tascreen.patterns.rules import load_rules
+
+    proven = alerts.proven_patterns(store.read_ledger(), settings.outcomes.min_cases, settings.alerts.min_success_pct)
+    return (set(load_rules().chart) if proven is None else proven) - set(settings.alerts.skip_patterns)
+
+
 def _research_runner(settings, store, view):
     """research.research bound to this run's Claude, news, market and analyst engine."""
     from tascreen import research
@@ -1533,15 +1543,12 @@ def _research_runner(settings, store, view):
     cfg = settings.research
 
     def run(breakouts, verge):
-        from tascreen import alerts
-
         ok = _pickable(settings)
         breakouts, verge = [b for b in breakouts if ok(b["symbol"])], [v for v in verge if ok(v["symbol"])]
         llm = ClaudeCodeLLM(model=cfg.model, effort=cfg.effort, timeout_s=cfg.timeout_s)
-        proven = alerts.proven_patterns(store.read_ledger(), settings.outcomes.min_cases,
-                                        settings.alerts.min_success_pct)
         return research.research(view, store, breakouts, verge, llm=llm, verge_pct=settings.alerts.verge_pct,
-                                 shortlist_size=cfg.shortlist, max_picks=cfg.max_picks, patterns=proven,
+                                 shortlist_size=cfg.shortlist, max_picks=cfg.max_picks,
+                                 patterns=_alert_patterns(settings, store),
                                  min_picks=cfg.min_picks, allowed=_flow_allowed(settings, store, view.day),
                                  news_of=lambda symbols: _news(settings, symbols),
                                  market=_market_moves(settings), analyse=analyse)
@@ -1589,9 +1596,10 @@ def research_dry(settings) -> int:
         print("research-dry: no scan")
         return 1
     rates = alerts.hit_rates(store.read_ledger(), settings.outcomes.min_cases)
-    breakouts = alerts.bullish_breakouts(view, store.read_bars, rates)
+    skip = settings.alerts.skip_patterns
+    breakouts = alerts.bullish_breakouts(view, store.read_bars, rates, skip=skip)
     verge = [{**v, "hit_rate": rates.get(v["pattern"])}
-             for v in alerts.on_the_verge(view, settings.alerts.watch_pct)]
+             for v in alerts.on_the_verge(view, settings.alerts.watch_pct, skip)]
     result = _research_runner(settings, store, view)(breakouts, verge)
     bot = notify.from_environment()
     if bot is not None and result["status"] in ("picked", "none"):
@@ -1664,8 +1672,8 @@ def ci_live(settings, max_minutes: float) -> int:
     view = ScanRepository(store, load_rules()).current()
     if view is None:
         return finish("no scan")
-    proven = alerts.proven_patterns(store.read_ledger(), settings.outcomes.min_cases, cfg.min_success_pct)
-    near, far = alerts.watch_tiers(view, cfg.verge_pct, cfg.watch_pct, cfg.live_max_symbols, proven)
+    patterns = _alert_patterns(settings, store)
+    near, far = alerts.watch_tiers(view, cfg.verge_pct, cfg.watch_pct, cfg.live_max_symbols, patterns)
     allowed = _flow_allowed(settings, store, view.day)
     if allowed is not None:                       # owner, 2026-10-28: only where the money flows
         near, far = [s for s in near if s in allowed], [s for s in far if s in allowed]
@@ -1721,7 +1729,7 @@ def ci_live(settings, max_minutes: float) -> int:
             summary["median_call_s"] = round(statistics.median(all_seconds), 2)
         if settings.explain.enabled:
             _session_move(settings, client, bot, store, day, sent, index_history, summary)
-        found = alerts.live_crossings(view, got["prices"], day, sent.get("live", {}), patterns=proven,
+        found = alerts.live_crossings(view, got["prices"], day, sent.get("live", {}), patterns=patterns,
                                       min_above_pct=cfg.live_min_above_pct, per_pattern=cfg.live_per_pattern)
         if found:
             symbols, at = [c["symbol"] for c in found], datetime.now(timezone.utc)
@@ -2199,7 +2207,11 @@ def ensure_live(settings, now=None) -> int:
     return 0 if status == 204 else 1
 
 
-NIGHTLY_FROM = 135        # minutes after the close (16:15 New York): the 21:40 UTC slot had its chance
+# Minutes after the close (16:15 New York) from which the guard starts the nightly run. With our
+# own sources at once: the day's bars are final by then (market/sources.py SETTLED_MINUTES) and the
+# live watch has ended, so the evening report is out around midnight in Israel (owner, 2026-12-22).
+# With TradingView the 21:40 UTC slot has its chance first (its 50 calls a day come back at 00:00 UTC).
+NIGHTLY_FROM = {"market": 15, "auto": 135, "tradingview": 135}
 NIGHTLY_UNTIL = (7, 0)    # New York, the next morning: before the live watch (07:20) reads the scan
 NIGHTLY_TRIES = 3         # failed runs a night before the guard stops (each one tells the owner)
 # After a failed run, the next one waits this long (2026-10-08: the three tries came ten minutes
@@ -2227,7 +2239,7 @@ def ensure_nightly(settings, now=None) -> int:
     close_h, close_m = (int(part) for part in settings.market.session_close.split(":"))
     closed = datetime.combine(session, clock_time(close_h, close_m), tz)
     until = datetime.combine(session + timedelta(days=1), clock_time(*NIGHTLY_UNTIL), tz)
-    if not closed + timedelta(minutes=NIGHTLY_FROM) <= now < until:
+    if not closed + timedelta(minutes=NIGHTLY_FROM[settings.prices.source]) <= now < until:
         print("ensure-nightly: not needed now")
         return 0
     runs = github.runs_since("run.yml", closed)
@@ -2313,9 +2325,9 @@ def ci_premarket(settings) -> int:
     crossings = []
     view = ScanRepository(store, load_rules()).current()
     if view is not None and movers["up"]:
-        proven = alerts.proven_patterns(store.read_ledger(), settings.outcomes.min_cases, cfg.min_success_pct)
         crossings = alerts.live_crossings(view, {m["symbol"]: m["price"] for m in movers["up"]}, day,
-                                          sent.get("premarket_crossings", {}), patterns=proven)
+                                          sent.get("premarket_crossings", {}),
+                                          patterns=_alert_patterns(settings, store))
     why = _explain(settings, "pre-market", indexes, movers["up"] + movers["down"], now) if indexes else None
     bot.send(premarket.message(slot, movers, crossings, cfg.premarket_min_pct,
                                index_line=explain.index_line(indexes, premarket=True), why=why), html=True)

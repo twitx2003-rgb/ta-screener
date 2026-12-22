@@ -1149,8 +1149,8 @@ ENDED_TEXT = ("📰 תקופת החדשות הסתיימה. הבוט לא יקר
 
 def past_end(*, until: str, now: datetime, state_path: Path, send: Callable[[str], None]) -> bool:
     """After the `until` day (New York's date is not needed: a day late is fine) nothing
-    is read; the owner is told once."""
-    if now.astimezone(timezone.utc).date().isoformat() <= until:
+    is read; the owner is told once. No `until`: the news goes on."""
+    if not until or now.astimezone(timezone.utc).date().isoformat() <= until:
         return False
     state = load_state(state_path)
     if not state.get("ended"):
