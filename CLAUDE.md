@@ -44,8 +44,8 @@ The owner often works from the phone, without the PC (2026-12-10). In such a ses
   `python -m pip install -r requirements.txt` and `python -m pytest -q` (run before every push).
 - No secrets, no TradingView token and no `data/`: never ask for them. Tests are offline; a
   change that needs live data is tried by dispatching its workflow after the push.
-- Work on a branch and push it / open a pull request (or push to master when the owner says
-  so); a push to master deploys through the workflows.
+- Work on a branch and push it / open a pull request (or push to main when the owner says
+  so); a push to main deploys through the workflows.
 - Talk to the owner in short, plain Hebrew; he reads on a phone.
 
 ## Commands
@@ -213,6 +213,14 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   client's place: same `with_session` / `call_tool`, same tool names and payload shapes, so no
   consumer changed. Sources: Alpaca's free plan (whole-market data 15 minutes late), Yahoo's
   chart endpoint behind it, Finnhub for new listings, Nasdaq Trader's symbol directory.
+  SWITCHED BY HAND on 2026-12-22 (the owner: "instead of at night, run it all now"; `switch.yml`,
+  `--switch-now`): `data/prices.json` says `active: market`, every history was fetched again
+  (splits and spin-offs adjusted, `sources.same_scale`: a second opinion from Yahoo on a long
+  history with a gap). The owner's main list and the bot's list moved; the rest of his lists are
+  copied by the first nightly run with a free TradingView call (`lists_pending`). The state before
+  it: branch `before-switch` of the state repository and the release asset `bars-tradingview.tar.zst`.
+  Since then Finnhub also gives the weekly earnings calendar (Nasdaq's stopped answering) and the
+  coming 14 days of `next_earnings` (`companies.next_reports`); before, those days stood still.
   `prices.source` in config: "tradingview" | "market" | "auto". With "auto" TradingView goes on
   feeding the bot, each nightly run compares its bars and patterns with our own source
   (`market/shadow.py`, `data/prices.json`), and after 3 good nights in a row, counted only when
