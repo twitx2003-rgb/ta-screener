@@ -991,11 +991,15 @@ def prices_check(settings) -> int:
         out["finnhub"] = tried(lambda: {t: finnhub.profile(t) is not None for t in ("AAPL", "TSM")})
 
         def reports():
-            fetch = ew.day_rows(finnhub, found[1])
-            days = [now.date() + timedelta(days=i) for i in range(9)]
-            rows = {d.isoformat(): fetch(d) for d in days if d.weekday() < 5}
-            return {d: {"followed": len(r), "over_10b": len(ew.biggest(r)), "with_hour": sum(bool(x["when"]) for x in r)}
-                    for d, r in rows.items()}
+            fetch, days = ew.day_rows(finnhub, found[1]), {}
+            # the coming days, one of last month's, and two of the next season's
+            for ahead in (*range(8), -28, 37, 44):
+                day = now.date() + timedelta(days=ahead)
+                if day.weekday() < 5:
+                    r = fetch(day)
+                    days[day.isoformat()] = {"all": len(finnhub.reports(day)), "followed": len(r), "over_10b": len(ew.biggest(r)),
+                                             "with_hour": sum(bool(x["when"]) for x in r)}
+            return days
 
         if found is not None:
             out["reports"] = tried(reports)
