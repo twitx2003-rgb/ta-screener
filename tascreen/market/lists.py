@@ -71,6 +71,27 @@ def save_bots(root: Path, payload: dict[str, Any], list_id: str) -> int:
     return 0
 
 
+def import_rest(root: Path, payload: dict[str, Any], bots_id: str, managed: set[str], remote: "Remote | None") -> int:
+    """TradingView's lists, read after the change of source (its calls of that day were spent):
+    our copy gets them all; if the owner already edited here, only the lists it lacks, so his
+    edits stay. The bot's list gets the stocks he had added by hand."""
+    count = save_snapshot(root, payload, exclude={bots_id})
+    if remote is not None:
+        data, version = remote.read()
+        if data is not None:
+            have = {str(one.get("id")) for one in data.get("lists") or []}
+            new = [one for one in _read_json(snapshot_path(root)).get("lists") or [] if one["id"] not in have]
+            if new:
+                remote.write({"lists": [*(data.get("lists") or []), *new]}, version)
+    for wl in payload.get("watchlists") or []:
+        if isinstance(wl, dict) and str(wl.get("id")) == bots_id:
+            hand = [s for s in wl.get("symbols") or []
+                    if isinstance(s, str) and ":" in s and "###" not in s and s not in managed]
+            if hand and _read_json(bot_path(root)).get("id"):
+                Lists(root).edit(bots_id, hand, add=True)
+    return count
+
+
 # ---------------------------------------------------------------- the branch, over the API
 def _request(method: str, url: str, token: str, body: dict | None = None) -> tuple[int, Any]:
     request = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(),

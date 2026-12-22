@@ -26,7 +26,7 @@ from tascreen.market.client import MarketClient
 from tascreen.market.http import Http
 from tascreen.market.sources import Alpaca, Source, WithBackup, Yahoo, from_environment, open_ts
 from tascreen.store import Store
-from tascreen.tv.data import RateLimited, ToolFailed
+from tascreen.tv.data import QuotaExhausted, RateLimited, ToolFailed
 
 NY = ZoneInfo("America/New_York")
 LAST = date(2026, 11, 30)            # a Monday
@@ -489,7 +489,8 @@ def test_the_source_changes_after_three_good_nights_in_a_row(tmp_path):
 
 @pytest.mark.parametrize("scale, listed, status", [
     (1.0, True, "switched"), (1.01, True, "the comparison is not good enough"),
-    (1.0, False, "the owner's lists were not read")])
+    (1.0, False, "the owner's lists were not read"), (1.0, "spent", "switched"),
+    (1.0, "spent, none kept", "the owner's lists were not read")])
 def test_the_change_by_hand(tmp_path, monkeypatch, capsys, scale, listed, status):
     store, symbols, _ = stored_universe(tmp_path)
     settings = load_settings()
@@ -504,8 +505,13 @@ def test_the_change_by_hand(tmp_path, monkeypatch, capsys, scale, listed, status
 
     class Old:
         def with_session(self, work):
+            if str(listed).startswith("spent"):
+                raise QuotaExhausted("no calls left today")
             return payload
 
+    if listed == "spent":                                            # as last kept by the live watch and the night
+        watchlist.write(tmp_path, {"id": "9", "name": "mine", "symbols": ["NASDAQ:S2"], "day": "2026-11-30"})
+        setups_list.write(tmp_path, {"entries": [{"symbol": "NASDAQ:S1"}], "managed": ["NASDAQ:S1", "NASDAQ:OLD"]})
     frame = pd.DataFrame({"symbol": symbols})
     monkeypatch.setattr(run, "make_tradingview", lambda *a, **k: Old())
     monkeypatch.setattr(run, "make_market", lambda *a: client(source, tmp_path))
@@ -526,7 +532,32 @@ def test_the_change_by_hand(tmp_path, monkeypatch, capsys, scale, listed, status
     assert "NASDAQ" not in text                                      # counts only: a public log
     if code == 0:
         kept = lists.Lists(tmp_path)
-        assert kept.get(bots)["symbols"] == ["NASDAQ:S1", "NASDAQ:HAND"] and kept.owners()[0]["id"] == "9"
+        assert kept.get(bots)["symbols"] == ["NASDAQ:S1"] + ["NASDAQ:HAND"] * (listed is True)
+        assert kept.owners()[0]["id"] == "9" and shadow.read(tmp_path)["lists_pending"] is (listed == "spent")
+    if listed == "spent":
+        # the next night: the rest of his lists, and what he had added to the bot's by hand
+        listed = True
+        payload["watchlists"][0]["symbols"].append("NASDAQ:OLD")     # the bot's own, no longer wanted
+        payload["watchlists"].append({"id": "10", "name": "more", "symbols": ["NYSE:M"]})
+        remote = FakeRemote({"lists": [{"id": "9", "name": "mine", "symbols": ["NASDAQ:EDITED"]}]})
+        monkeypatch.setattr(lists, "remote_from_environment", lambda: remote)
+        assert run._import_lists(settings, store) == {"status": "imported", "lists": 2}
+        assert remote.data == {"lists": [{"id": "9", "name": "mine", "symbols": ["NASDAQ:EDITED"]},
+                                         {"id": "10", "name": "more", "symbols": ["NYSE:M"]}]}
+        assert lists.Lists(tmp_path).get(bots)["symbols"] == ["NASDAQ:S1", "NASDAQ:HAND"]
+        assert not shadow.read(tmp_path)["lists_pending"] and shadow.active("auto", tmp_path) == "market"
+
+
+class FakeRemote:
+    def __init__(self, data):
+        self.data = data
+
+    def read(self, *a):
+        return json.loads(json.dumps(self.data)), "v1"
+
+    def write(self, data, version):
+        assert version == "v1"
+        self.data = data
 
 
 def test_what_makes_a_night_not_good(tmp_path):

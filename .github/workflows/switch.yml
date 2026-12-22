@@ -22,6 +22,8 @@ jobs:
     env:
       STATE_REPO: twitx2003-rgb/ta-screener-state
       STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+      TA_TV_TOKEN_PATH: ${{ github.workspace }}/state/tv_tokens.json
+      TA_STATE_DIR: ${{ github.workspace }}/state
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

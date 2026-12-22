@@ -163,6 +163,10 @@ def night(store: Store, source: Source, symbols: list[str], session: date, *, go
     return {"status": "switched" if row >= good_nights else "compared", **report, "good_in_a_row": row}
 
 
+def lists_imported(root: Path) -> None:
+    _write_json(path(root), {**read(root), "lists_pending": False})
+
+
 def refetch_due(root: Path) -> bool:
     return bool(read(root).get("refetch"))
 

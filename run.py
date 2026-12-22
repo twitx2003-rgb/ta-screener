@@ -730,6 +730,14 @@ def ci_tick(settings, limit: int | None, max_minutes: float | None) -> int:
             summary[name] = {"status": "failed", "error": type(exc).__name__}
             failed.append(name)
 
+    from tascreen.market import shadow
+
+    if _feed(settings) == "market" and shadow.read(store.root).get("lists_pending"):
+        try:
+            summary["lists"] = _import_lists(settings, store)
+        except Exception as exc:  # noqa: BLE001 — the next run tries again
+            log.warning("the lists were not imported: %s", type(exc).__name__)
+            summary["lists"] = {"status": "waiting", "error": type(exc).__name__}
     if settings.flow.enabled:
         step("flow", lambda: _flow_map(settings, store, target))
     if settings.alerts.enabled:
@@ -786,6 +794,24 @@ def _prices_night(settings, store, target) -> dict:
     return out
 
 
+def _import_lists(settings, store) -> dict:
+    """After a change of source on a day TradingView had no calls left: the owner's lists that
+    were not copied yet, read from it one last time. Counts only."""
+    from tascreen import setups_list
+    from tascreen.market import lists, shadow
+    from tascreen.tv.data import fetch_in_session
+
+    cfg, delays = settings.setups_list, settings.tradingview.rate_limit_delays
+    payload = make_tradingview(settings, real=True).with_session(
+        lambda session: fetch_in_session(session, setups_list.LISTS, {}, delays=delays))
+    count = lists.import_rest(store.root, payload, cfg.id, set(setups_list.read(store.root).get("managed") or []),
+                              lists.remote_from_environment())
+    if not count:
+        return {"status": "no lists"}
+    shadow.lists_imported(store.root)
+    return {"status": "imported", "lists": count}
+
+
 def _tell_switched() -> None:
     """One message when the bot moves to its own prices, to the owner's own group only."""
     import os
@@ -806,11 +832,11 @@ def switch_now(settings) -> int:
     TradingView one last time, the comparison must be good, and then every history, the
     universe, the scan and the money-flow map are made again from our own sources. Returns 0
     only when all of it is done: the workflow saves nothing otherwise. Counts only."""
-    from tascreen import setups_list
+    from tascreen import setups_list, watchlist
     from tascreen.bars import BarsJob, update_all
     from tascreen.market import lists, shadow
     from tascreen.store import Store
-    from tascreen.tv.data import fetch_in_session
+    from tascreen.tv.data import QuotaExhausted, RateLimited, fetch_in_session
 
     store, target, out = Store(settings.data_dir), _target(settings), {}
 
@@ -822,8 +848,20 @@ def switch_now(settings) -> int:
         if settings.prices.source != "auto" or _feed(settings) == "market":
             return finish("nothing to change")
         cfg, delays = settings.setups_list, settings.tradingview.rate_limit_delays
-        payload = make_tradingview(settings).with_session(
-            lambda session: fetch_in_session(session, setups_list.LISTS, {}, delays=delays))
+        pending = False
+        try:
+            payload = make_tradingview(settings).with_session(
+                lambda session: fetch_in_session(session, setups_list.LISTS, {}, delays=delays))
+        except (QuotaExhausted, RateLimited) as exc:
+            # today's calls are spent: his main list and the bot's as last kept; the rest are
+            # read by the first nightly run that has a call (_import_lists)
+            log.warning("the lists were not read (%s): going on with the kept ones", type(exc).__name__)
+            pending, main = True, watchlist.read(store.root)
+            bots = [e["symbol"] for e in setups_list.read(store.root).get("entries") or []]
+            payload = {"watchlists": [
+                {"id": main.get("id"), "name": main.get("name"), "symbols": main.get("symbols")},
+                {"id": cfg.id, "name": "", "symbols": bots}] if main.get("symbols") else []}
+        out["lists_pending"] = pending
         out["lists"] = lists.save_snapshot(settings.data_dir, payload, exclude={cfg.id})
         out["on_the_bots_list"] = lists.save_bots(settings.data_dir, payload, cfg.id)
         if not out["lists"]:
@@ -834,7 +872,7 @@ def switch_now(settings) -> int:
         out["comparison"] = report
         if report is None or not report["good"]:
             return finish("the comparison is not good enough")
-        shadow.switch(store.root, by_hand=report)
+        shadow.switch(store.root, by_hand=report, lists_pending=pending)
         settings = with_feed(settings)
         update(settings, None)
         last, scans = _read_log_json(settings, "bars_last_run.json"), store.scan_days()
