@@ -487,6 +487,48 @@ def test_the_source_changes_after_three_good_nights_in_a_row(tmp_path):
     assert not re.search(r"S\d", json.dumps(got))                             # counts only: a public log
 
 
+@pytest.mark.parametrize("scale, listed, status", [
+    (1.0, True, "switched"), (1.01, True, "the comparison is not good enough"),
+    (1.0, False, "the owner's lists were not read")])
+def test_the_change_by_hand(tmp_path, monkeypatch, capsys, scale, listed, status):
+    store, symbols, _ = stored_universe(tmp_path)
+    settings = load_settings()
+    object.__setattr__(settings.paths, "data", str(tmp_path))
+    object.__setattr__(settings.paths, "logs", str(tmp_path / "logs"))
+    object.__setattr__(settings.flow, "enabled", False)
+    source = FakeSource([s.split(":")[1] for s in symbols], last=LAST)
+    source.scale = scale
+    bots = settings.setups_list.id
+    payload = {"watchlists": [{"id": bots, "name": "bot", "symbols": ["NASDAQ:S1", "NASDAQ:HAND"]}]
+               + ([{"id": "9", "name": "mine", "symbols": ["NASDAQ:S2"]}] if listed else [])}
+
+    class Old:
+        def with_session(self, work):
+            return payload
+
+    frame = pd.DataFrame({"symbol": symbols})
+    monkeypatch.setattr(run, "make_tradingview", lambda *a, **k: Old())
+    monkeypatch.setattr(run, "make_market", lambda *a: client(source, tmp_path))
+    monkeypatch.setattr(run, "usable_universe", lambda *a, **k: (LAST, frame))
+    monkeypatch.setattr(run, "_target", lambda s: LAST)
+    monkeypatch.setattr(run, "_pattern_keys", detect)
+    monkeypatch.setattr(run, "update", lambda s, limit: shadow.refetched(tmp_path) or 0)
+    monkeypatch.setattr(Store, "scan_days", lambda self: [LAST])
+    monkeypatch.setattr(Store, "read_scan", lambda self, day: (None, None, {"detections": 3}))
+    try:
+        code = run.switch_now(settings)
+    finally:
+        alerts.use_own_data(False)
+    text = capsys.readouterr().out
+    out = json.loads(text)
+    assert out["status"] == status and (code == 0) is (status == "switched"), out
+    assert shadow.active("auto", tmp_path) == ("market" if code == 0 else "tradingview")
+    assert "NASDAQ" not in text                                      # counts only: a public log
+    if code == 0:
+        kept = lists.Lists(tmp_path)
+        assert kept.get(bots)["symbols"] == ["NASDAQ:S1", "NASDAQ:HAND"] and kept.owners()[0]["id"] == "9"
+
+
 def test_what_makes_a_night_not_good(tmp_path):
     store, symbols, _ = stored_universe(tmp_path)
     names = [s.split(":")[1] for s in symbols]

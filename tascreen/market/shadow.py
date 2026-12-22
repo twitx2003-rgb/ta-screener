@@ -112,6 +112,33 @@ def good(report: dict[str, Any]) -> bool:
             and (patterns is None or patterns >= MIN_SAME_PATTERNS))
 
 
+def measure(store: Store, source: Source, symbols: list[str], session: date,
+            detect: Callable[[pd.DataFrame, str], set]) -> dict[str, Any] | None:
+    """The comparison itself; None when no stored bars reach `session`. Counts and shares only."""
+    stored = {}
+    for symbol in symbols:
+        frame = store.read_bars(symbol)
+        if frame is not None and len(frame) and frame["timestamp"].iloc[-1].date() == session:
+            stored[symbol] = frame
+    if not stored:
+        return None
+    fresh = source.daily([s.split(":")[-1] for s in stored], session - timedelta(days=16), session)
+    report = {"session": session.isoformat(), **compare(stored, fresh)}
+    sample = sorted(stored)[:: max(1, len(stored) // SAMPLE)][:SAMPLE]
+    long = source.daily([s.split(":")[-1] for s in sample], session - timedelta(days=900), session)
+    report["same_patterns"] = pattern_agreement(sample, stored.get, long, detect)
+    backup = isinstance(source, WithBackup) and source.used_backup
+    report["source"] = source.second.name if backup else source.name
+    report["good"] = good(report)
+    return report
+
+
+def switch(root: Path, now: datetime | None = None, **more: Any) -> None:
+    """From the next run on the bot's own sources feed it; its first bars run fetches it all."""
+    _write_json(path(root), {**read(root), **more, "active": "market", "refetch": True,
+                             "since": (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")})
+
+
 def night(store: Store, source: Source, symbols: list[str], session: date, *, good_nights: int,
           detect: Callable[[pd.DataFrame, str], set], now: datetime | None = None) -> dict[str, Any]:
     """One night's comparison, recorded; may switch the source for the next run. Counts and
@@ -121,33 +148,19 @@ def night(store: Store, source: Source, symbols: list[str], session: date, *, go
         return {"status": "switched", "since": state.get("since")}
     if any(n.get("session") == session.isoformat() for n in state.get("nights") or []):
         return {"status": "compared already"}
-    stored = {}
-    for symbol in symbols:
-        frame = store.read_bars(symbol)
-        if frame is not None and len(frame) and frame["timestamp"].iloc[-1].date() == session:
-            stored[symbol] = frame
-    if not stored:
+    report = measure(store, source, symbols, session, detect)
+    if report is None:
         return {"status": "no bars of the session"}
-    fresh = source.daily([s.split(":")[-1] for s in stored], session - timedelta(days=16), session)
-    report = {"session": session.isoformat(), **compare(stored, fresh)}
-    sample = sorted(stored)[:: max(1, len(stored) // SAMPLE)][:SAMPLE]
-    long = source.daily([s.split(":")[-1] for s in sample], session - timedelta(days=900), session)
-    report["same_patterns"] = pattern_agreement(sample, stored.get, long, detect)
-    backup = isinstance(source, WithBackup) and source.used_backup
-    report["source"] = source.second.name if backup else source.name
-    report["good"] = good(report)
     nights = ([*(state.get("nights") or []), report])[-KEEP_NIGHTS:]
-    state = {**state, "active": "tradingview", "nights": nights}
+    _write_json(path(store.root), {**state, "active": "tradingview", "nights": nights})
     row = 0
     for one in reversed(nights):
         if not one.get("good"):
             break
         row += 1
     if row >= good_nights:
-        state.update(active="market", refetch=True,
-                     since=(now or datetime.now(timezone.utc)).isoformat(timespec="seconds"))
-    _write_json(path(store.root), state)
-    return {"status": "switched" if state["active"] == "market" else "compared", **report, "good_in_a_row": row}
+        switch(store.root, now)
+    return {"status": "switched" if row >= good_nights else "compared", **report, "good_in_a_row": row}
 
 
 def refetch_due(root: Path) -> bool:

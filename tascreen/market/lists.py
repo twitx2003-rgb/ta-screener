@@ -61,6 +61,16 @@ def save_snapshot(root: Path, payload: dict[str, Any], *, exclude: set[str]) -> 
     return len(kept)
 
 
+def save_bots(root: Path, payload: dict[str, Any], list_id: str) -> int:
+    """The bot's own list as it is on TradingView now, the stocks the owner added by hand too."""
+    for wl in payload.get("watchlists") or []:
+        if isinstance(wl, dict) and str(wl.get("id")) == list_id:
+            symbols = [s for s in wl.get("symbols") or [] if isinstance(s, str) and ":" in s and "###" not in s]
+            _write_json(bot_path(root), {"id": list_id, "name": str(wl.get("name") or ""), "symbols": symbols})
+            return len(symbols)
+    return 0
+
+
 # ---------------------------------------------------------------- the branch, over the API
 def _request(method: str, url: str, token: str, body: dict | None = None) -> tuple[int, Any]:
     request = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(),
