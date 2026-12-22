@@ -1775,7 +1775,7 @@ def _setups_coach(settings, store, target) -> dict:
     """The setups coach (tascreen/setups_coach.py), once per session after the list's refresh:
     the study rebuilt when due, one model call, the lessons and the analyst's notes saved, the
     owner's private note when something left the list (and on Saturdays). Counts only."""
-    from datetime import date as _date, datetime, timezone
+    from datetime import date as _date
 
     from tascreen import notify, setups_coach, setups_list, setups_study
     from tascreen.llm import ClaudeCodeLLM
@@ -2077,7 +2077,7 @@ def _holding_alerts(settings, owner, client, store, view, got, holdings, day, se
 def _session_move(settings, client, bot, store, day, sent, history, summary) -> None:
     """One index-funds call per pass; on a sharp SPY/QQQ move, the explainer's message
     (tascreen/explain.py move_due). Failures only skip this pass."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
 
     from tascreen import alerts, explain
 
@@ -2701,7 +2701,6 @@ def x_latest(settings, minutes: int) -> int:
     import os
     import time
 
-    from tascreen import xnews
 
     if os.environ.get("GITHUB_ACTIONS"):
         raise ConfigError("--x-latest prints post texts: not in a public Actions log")

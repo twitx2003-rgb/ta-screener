@@ -16,7 +16,7 @@ import pandas as pd
 from ..chart_svg import ANN, INK, MONO, SANS
 from ..indicators import sma
 from .facts import Analysis
-from .view import note_labels, note_parts, simple_view
+from .view import note_labels, simple_view
 
 W, H = 1040, 560
 LEFT, AXIS, PROFILE, TOP, BOTTOM = 14, 66, 96, 48, 28

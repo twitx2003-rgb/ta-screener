@@ -270,6 +270,19 @@ def test_an_old_list_is_replaced_and_a_breakout_whose_retest_held_is_renewed():
     assert second["entries"][0]["added"] == LAST                        # the day it first went in
 
 
+def test_a_stock_out_by_one_setup_and_in_by_another_the_same_night_never_left():
+    view = _view([_stock("NYSE:AAA", 100.0), _stock("NYSE:BBB", 100.0), _stock("NYSE:CCC", 100.0)])
+    entries = [{**_ma_entry(symbol=f"NYSE:{s}"), "added": D[-5]} for s in ("AAA", "BBB", "CCC")]
+    found = {"NYSE:AAA": {**_line_entry(since=LAST), "kind": "breakout", "strict": True},
+             "NYSE:CCC": {**_ma_entry(since=LAST, symbol="NYSE:CCC"), "strict": False}}
+    state = setups_list.refresh({"version": setups_list.VERSION, "entries": entries}, found, view, lambda s: FLAT,
+                                dataclasses.replace(CFG, min_size=1), break_atr=0.5, trending=set())
+    assert [(e["symbol"], e["what"]) for e in state["events"]] == [
+        ("NYSE:BBB", "removed"), ("NYSE:CCC", "removed"), ("NYSE:AAA", "renewed")]
+    assert [(e["symbol"], e["kind"], e["added"]) for e in state["entries"]] == [("NYSE:AAA", "breakout", D[-5])]
+    assert "NYSE:AAA" not in str([e for e in state["events"] if e["what"] == "removed"])
+
+
 def _found(symbol, since, *, strict, volume=1.5, kind="ma150", watch=95.0):
     return {"kind": kind, "text": f"setup {symbol}", "volume": volume, "since": since, "strict": strict,
             "level": "ma", "n": 150, "watch": watch, "atr": 2.0}

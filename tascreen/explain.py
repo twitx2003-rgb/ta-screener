@@ -21,7 +21,7 @@ import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
-from typing import Any, Callable
+from typing import Callable
 
 from .agents import prompt as agent_prompt
 from .analyst.text_rules import NUMBER, banned

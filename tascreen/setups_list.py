@@ -67,7 +67,6 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable
 
-import numpy as np
 import pandas as pd
 
 from .fields import pick
@@ -466,7 +465,7 @@ def refresh(state: dict[str, Any], found: dict[str, dict], view: ScanView, bars_
     kept, gone = review(entries, view, bars_of, break_atr=break_atr, keep_sessions=cfg.keep_sessions,
                         extra=extra, qualify=lambda e: qualifies(e, cfg), trending=trending,
                         passing=passing, stretched=stretched, exchanges=exchanges)
-    mine = set(extra)
+    mine, before = set(extra), {e["symbol"]: e for e in entries}
     events += gone
     by = {e["symbol"]: e for e in kept}
     ranked = sorted(found.items(), key=lambda item: (rank(item[1]), item[0]))
@@ -474,6 +473,10 @@ def refresh(state: dict[str, Any], found: dict[str, dict], view: ScanView, bars_
         old = by.get(symbol)
         if not setup.get("strict", True) and old is None:
             continue                               # a filling candidate: only if the list is short
+        if old is None and symbol in before:
+            # last night's setup is over and tonight's is on: it never left (2026-12-22: four
+            # stocks stood under both "in" and "out" of one message, and twice in the coach's record)
+            old, events = before[symbol], [e for e in events if e["symbol"] != symbol]
         entry = {"symbol": symbol, **setup, "added": (old or {}).get("added", view.day.isoformat()),
                  "from_lists": symbol in mine}
         if old is None:

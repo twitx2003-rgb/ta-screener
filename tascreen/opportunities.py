@@ -178,9 +178,10 @@ def message(day: date, chosen: list[dict], *, listed: bool) -> str:
     """The evening's list for the group (HTML). `listed`: all of them are on the bot's
     TradingView list (the line says so only then)."""
     lines = [f"🎯 <b>הזדמנויות · מניות חזקות שלא מתוחות · {day:%d/%m}</b>",
-             "מניות שעוברות את מסנן זרימת הכסף (מגמה עולה יציבה, חוזק יחסי, ענף מוביל), וגם מניות גדולות "
-             "ומוכרות שנמצאות במגמה עולה, שחזרו לממוצע עולה במקום לרוץ רחוק ממנו: נקודת היציאה קרובה, "
-             "והסיכון קטן יותר."]
+             # true of both gates (flow.gate): most of what the wide one sends misses a part of the
+             # money-flow filter, which this line used to promise
+             "מניות במגמה עולה, או חזקות יותר מרוב השוק, שחזרו לממוצע עולה במקום לרוץ רחוק ממנו: "
+             "נקודת היציאה קרובה, והסיכון קטן יותר."]
     for n, o in enumerate(chosen, 1):
         lines += ["", f"{n}. {_link(o['symbol'])} · {html.escape(_group(o))} · חוזק יחסי {o['rs']}"
                       f"{POPULAR_MARK if o.get('popular') else ''}",
