@@ -9,10 +9,10 @@ analysis (the website was removed on 2026-09-27: the owner uses Telegram only). 
 - candlestick patterns, following Bulkowski's *Encyclopedia of Candlestick Charts*;
 - indicators.
 
-Data comes from TradingView's official MCP server, until the bot's own sources take over
-(`tascreen/market/`, below). **Personal, non-commercial use
-only**; see `LICENSES.md`. Built phase by phase, and the owner reviews each phase
-before the next one starts.
+Data comes from the bot's own sources since 2026-12-22 (`tascreen/market/`, below).
+TradingView's official MCP server was the source before; its code stays until about 2027-01-05
+as the way back. **Personal, non-commercial use only**; see `LICENSES.md`. Built phase by
+phase, and the owner reviews each phase before the next one starts.
 
 **Talk to the user in Hebrew.** Code, comments and commit messages stay in English.
 The user wants you to run commands yourself: "whatever you can run yourself, run it".
@@ -126,7 +126,8 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
 - Config is in `config.yaml`. Unknown sections and keys are rejected.
 - What is left of `tascreen/web/`: `data.py` (the newest scan as a view, read by the
   alerts), `labels.py` (sector names) and the bot's webhook (`vercel/telegram.js`, deployed
-  alone by `export.py`). Links in messages go to TradingView's chart, not to a site.
+  alone by `export.py`). A ticker in a message links to its chart on Yahoo Finance
+  (`alerts._link`).
 
 ## How it runs (details per subsystem: docs/NOTES.md)
 
