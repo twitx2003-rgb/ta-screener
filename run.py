@@ -104,9 +104,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ci-alert", metavar="WHAT",
                         help="GitHub Actions: tell the group that WHAT (a Hebrew name, e.g. the X "
                              "news) broke, with the run's link")
-    parser.add_argument("--deck-teaser", action="store_true",
-                        help="GitHub Actions: post the daily market deck's teaser (read back from "
-                             "its published site) to the group")
+    parser.add_argument("--deck-write", metavar="FILE",
+                        help="GitHub Actions (deck.yml): Claude writes the daily market deck, with web "
+                             "search -> FILE (JSON)")
+    parser.add_argument("--deck-publish", nargs=2, metavar=("FILE", "SITE"),
+                        help="GitHub Actions (deck.yml): the deck in FILE as the site's files in the "
+                             "folder SITE")
+    parser.add_argument("--deck-teaser", metavar="SITE",
+                        help="GitHub Actions (deck.yml): wait until the site serves the deck in the "
+                             "folder SITE, then post its teaser to the group (--deck-trial: only wait)")
+    parser.add_argument("--deck-trial", action="store_true", help="With --deck-teaser: tell nobody")
+    parser.add_argument("--ensure-deck", action="store_true",
+                        help="GitHub Actions (xnews.yml): start deck.yml if today's deck is due (config.yaml "
+                             "deck.start, Israel time) and no run of it today succeeded")
     parser.add_argument("--analyze", metavar="SYMBOL",
                         help="Technical analysis of one stock (NVDA or NASDAQ:NVDA) from its stored "
                              "bars: the facts, a chart, a Pine Script and a Hebrew text written by "
@@ -2250,6 +2260,7 @@ NIGHTLY_TRIES = 3         # failed runs a night before the guard stops (each one
 # After a failed run, the next one waits this long (2026-10-08: the three tries came ten minutes
 # apart, all inside one TradingView outage, and the night was lost)
 NIGHTLY_GAP = 60          # minutes
+DECK_HOURS = 8            # the daily deck is still worth sending until the evening
 
 
 def ensure_nightly(settings, now=None) -> int:
@@ -2262,7 +2273,6 @@ def ensure_nightly(settings, now=None) -> int:
     from datetime import datetime, time as clock_time, timedelta, timezone
     from zoneinfo import ZoneInfo
 
-    from tascreen import github
     from tascreen.market_hours import last_completed_session
 
     now = now or datetime.now(timezone.utc)
@@ -2275,29 +2285,56 @@ def ensure_nightly(settings, now=None) -> int:
     if not closed + timedelta(minutes=NIGHTLY_FROM[settings.prices.source]) <= now < until:
         print("ensure-nightly: not needed now")
         return 0
-    runs = github.runs_since("run.yml", closed)
+    # a dispatch saves the state only when asked
+    return _ensure_run("ensure-nightly", "run.yml", closed, {"save": "true"}, tries=NIGHTLY_TRIES, gap=NIGHTLY_GAP, now=now)
+
+
+def _ensure_run(name: str, workflow: str, since, inputs: dict, *, tries: int, gap: int, now) -> int:
+    """One run of `workflow` since `since` must succeed: started when none did and none is waiting
+    or running, `gap` minutes after a failed one and until `tries` failed. One status line."""
+    from datetime import datetime, timedelta
+
+    from tascreen import github
+
+    runs = github.runs_since(workflow, since)
     if runs is None:
-        print("ensure-nightly: unknown (no key or no answer)")
+        print(f"{name}: unknown (no key or no answer)")
         return 0
     if any(r["status"] != "completed" for r in runs):
-        print("ensure-nightly: running")
+        print(f"{name}: running")
         return 0
     if any(r["conclusion"] == "success" for r in runs):
-        print("ensure-nightly: done")
+        print(f"{name}: done")
         return 0
     failed = sum(r["conclusion"] == "failure" for r in runs)
-    if failed >= NIGHTLY_TRIES:
-        print(f"ensure-nightly: gave up ({failed} runs failed)")
+    if failed >= tries:
+        print(f"{name}: gave up ({failed} runs failed)")
         return 0
     ended = [datetime.fromisoformat(r["updated_at"]) for r in runs
              if r["conclusion"] == "failure" and r.get("updated_at")]
-    if ended and now - max(ended) < timedelta(minutes=NIGHTLY_GAP):
-        print(f"ensure-nightly: waiting ({failed} failed, the last "
-              f"{(now - max(ended)).total_seconds() / 60:.0f} min ago)")
+    if ended and now - max(ended) < timedelta(minutes=gap):
+        print(f"{name}: waiting ({failed} failed, the last {(now - max(ended)).total_seconds() / 60:.0f} min ago)")
         return 0
-    status = github.dispatch("run.yml", {"save": "true"})       # a dispatch saves only when asked
-    print(f"ensure-nightly: started ({status}, {failed} failed before)")
+    status = github.dispatch(workflow, inputs)
+    print(f"{name}: started ({status}, {failed} failed before)")
     return 0 if status == 204 else 1
+
+
+def ensure_deck(settings, now=None) -> int:
+    """The daily market deck (deck.yml), started by the news loop from config.yaml's deck.start,
+    Israel time, for DECK_HOURS: until 2026-12-22 it depended on the owner's PC being on at noon.
+    A failed run is tried once more. One status line."""
+    from datetime import datetime, time as clock_time, timedelta, timezone
+
+    from tascreen.deck import ISRAEL
+
+    now = now or datetime.now(timezone.utc)
+    local = now.astimezone(ISRAEL)
+    start = datetime.combine(local.date(), clock_time.fromisoformat(settings.deck.start), ISRAEL)
+    if not settings.deck.enabled or not start <= local < start + timedelta(hours=DECK_HOURS):
+        print("ensure-deck: not needed now")
+        return 0
+    return _ensure_run("ensure-deck", "deck.yml", start, {}, tries=2, gap=30, now=now)
 
 
 def keep_schedules() -> int:
@@ -2456,22 +2493,80 @@ def telegram_webhook(settings, url: str) -> int:
     return 0
 
 
-def deck_teaser() -> int:
-    """The daily market deck's teaser to the group (owner, 2026-12-12). Started by deck.yml,
-    which the owner's PC dispatches after publishing the deck."""
-    from tascreen import deck_teaser as deck
+def deck_write(settings, out: str) -> int:
+    """The daily market deck (tascreen/deck.py), written by Claude with web search -> `out`."""
+    import json
+    import os
+    from datetime import datetime, timezone
+
+    from tascreen import deck, earnings_week as ew
+    from tascreen.bsky import BlueskySource
+    from tascreen.llm import ClaudeCodeLLM
+    from tascreen.market import companies
+    from tascreen.store import Store
+
+    cfg, now = settings.deck, datetime.now(timezone.utc)
+    llm = ClaudeCodeLLM(model=cfg.model, effort=cfg.effort, timeout_s=cfg.timeout_s, tools=deck.WEB_TOOLS)
+
+    def reports() -> list[str]:
+        key, found = (os.environ.get("FINNHUB_API_KEY") or "").strip(), Store(settings.data_dir).latest_universe()
+        if not key or found is None:
+            return []
+        return deck.reports_ahead(ew.day_rows(companies.Finnhub(key), found[1]), now.astimezone(deck.ISRAEL).date())
+
+    facts: dict[str, list[str]] = {}
+    for name, read in (("posts", lambda: deck.news_posts(BlueskySource(), now)), ("reports", reports)):
+        try:
+            facts[name] = read()
+        except Exception as exc:  # noqa: BLE001 - an extra source only: Claude searches the web itself
+            log.warning("deck: no %s (%s)", name, type(exc).__name__)
+            facts[name] = []
+    try:
+        slides, usage = deck.write(llm, deck.request(now, facts["posts"], facts["reports"], market_tz=settings.market.timezone,
+                                                     session_close=settings.market.session_close), searches=cfg.searches)
+    except ScreenerError as exc:
+        log.error("deck: %s", exc)
+        print(f"deck-write: status=error {type(exc).__name__}")
+        return 1
+    Path(out).write_text(json.dumps(slides, ensure_ascii=False), encoding="utf-8")
+    print(f"deck-write: status=ok, posts={len(facts['posts'])}, reports={len(facts['reports'])}, "
+          f"events={len(slides['events'])}, searches={usage.get('web_searches')}")
+    return 0
+
+
+def deck_publish(source: str, site: str) -> int:
+    """The deck in `source` as the site's files in the folder `site` (deck.yml pushes them)."""
+    import json
+    from datetime import datetime, timezone
+
+    from tascreen import deck
+
+    slides = deck.publish(Path(site), deck.tidy(json.loads(Path(source).read_text(encoding="utf-8"))),
+                          datetime.now(timezone.utc))
+    print(f"deck-publish: status=ok, {slides['date']}")
+    return 0
+
+
+def deck_teaser(site: str, trial: bool = False) -> int:
+    """The daily deck's teaser to the group (owner, 2026-12-12), once the site serves the deck."""
+    import json
+
+    from tascreen import deck
     from tascreen.notify import from_environment
 
-    bot = from_environment()
-    if bot is None:
+    bot = None if trial else from_environment()
+    if bot is None and not trial:
         print("deck-teaser: status=not_configured")
         return 1
     try:
-        bot.send(deck.teaser(deck.fetch()), html=True)
+        slides = json.loads((Path(site) / "deck.json").read_text(encoding="utf-8"))
+        deck.wait_until_served(slides)
+        if bot is not None:
+            bot.send(deck.teaser(slides), html=True)
     except Exception as exc:  # noqa: BLE001 - the log is public: the class name only
         print(f"deck-teaser: status=error {type(exc).__name__}")
         return 1
-    print("deck-teaser: status=sent")
+    print(f"deck-teaser: status={'trial' if trial else 'sent'}")
     return 0
 
 
@@ -2959,7 +3054,10 @@ def main(argv: list[str] | None = None) -> int:
         (args.setup_telegram, lambda: setup_telegram(settings)),
         (args.ci_notify, lambda: ci_notify(settings, args.ci_notify)),
         (args.ci_alert, lambda: ci_alert(args.ci_alert)),
-        (args.deck_teaser, lambda: deck_teaser()),
+        (args.deck_write, lambda: deck_write(settings, args.deck_write)),
+        (args.deck_publish, lambda: deck_publish(*args.deck_publish)),
+        (args.deck_teaser, lambda: deck_teaser(args.deck_teaser, trial=args.deck_trial)),
+        (args.ensure_deck, lambda: ensure_deck(settings)),
         (args.analyze, lambda: analyze(settings, args.analyze, args.out, with_llm=not args.no_llm,
                                        to_telegram=args.telegram)),
         (args.ci_premarket, lambda: ci_premarket(settings)),

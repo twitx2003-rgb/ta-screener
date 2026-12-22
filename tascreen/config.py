@@ -6,6 +6,7 @@ config.yaml is otherwise a silent bug.
 from __future__ import annotations
 
 import os
+import re
 
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -392,10 +393,9 @@ class XNewsSettings:
         object.__setattr__(self, "low_balance_usd", float(self.low_balance_usd))
         if not 0 <= self.low_balance_usd <= 100:
             raise ConfigError("xnews.low_balance_usd must be 0..100")
-        import re as _re
         for name in ("night_start", "night_end"):
             value = str(getattr(self, name))
-            if not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
+            if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
                 raise ConfigError(f"xnews.{name} must be HH:MM, got '{value}'")
             object.__setattr__(self, name, value)
         for name in ("night_min_importance", "night_max_per_round"):
@@ -653,6 +653,25 @@ class PricesSettings:
             raise ConfigError("prices.delay_minutes must be at least 16 (the free plan refuses the last 15)")
 
 
+@dataclass(frozen=True)
+class DeckSettings:
+    # The daily market deck (tascreen/deck.py), written by Claude with web search in deck.yml
+    enabled: bool = True
+    start: str = "11:50"         # Israel time: the news loop starts it (run.py --ensure-deck)
+    model: str = "opus"
+    effort: str = "medium"
+    searches: int = 12
+    timeout_s: int = 1200
+
+    def __post_init__(self):
+        for name in ("searches", "timeout_s"):
+            object.__setattr__(self, name, int(getattr(self, name)))
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(self.start)):
+            raise ConfigError(f"deck.start must be HH:MM, got '{self.start}'")
+        if not 1 <= self.searches <= 40:
+            raise ConfigError("deck.searches must be 1..40")
+
+
 _SECTIONS = {
     "paths": PathSettings,
     "tradingview": TradingViewSettings,
@@ -670,6 +689,7 @@ _SECTIONS = {
     "setups_list": SetupsListSettings,
     "flow": FlowSettings,
     "prices": PricesSettings,
+    "deck": DeckSettings,
 }
 
 
@@ -692,6 +712,7 @@ class Settings:
     setups_list: SetupsListSettings = field(default_factory=SetupsListSettings)
     flow: FlowSettings = field(default_factory=FlowSettings)
     prices: PricesSettings = field(default_factory=PricesSettings)
+    deck: DeckSettings = field(default_factory=DeckSettings)
 
     @property
     def data_dir(self) -> Path:

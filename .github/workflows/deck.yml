@@ -1,17 +1,18 @@
-# The daily market deck's teaser to the group (owner, 2026-12-12: "send it to the group; no
-# more messages in the private chat"). The deck is built on the owner's PC and published to
-# the telegram-market-bot GitHub Pages site; only this repository's secrets know the group,
-# so the PC dispatches this run after publishing. With "alert", it posts that failure note
-# instead (the PC's deck run broke). This repository and its log are public: one status line.
+# The daily market deck (owner, 2026-12-12: "send it to the group"; in the cloud since 2026-12-22:
+# on the owner's PC it went out on two days of eleven). The X news loop starts this run at
+# config.yaml's deck.start (run.py --ensure-deck). `write` runs Claude, which reads the open web:
+# no tool but search and fetch, and no right to write anywhere. `publish` puts its slides on the
+# site (the gh-pages branch, https://twitx2003-rgb.github.io/ta-screener/) and posts the teaser.
+# This repository and its log are public: status lines only.
 name: deck
 
 on:
   workflow_dispatch:
     inputs:
-      alert:
-        description: "Empty: post the deck's teaser. Otherwise a short Hebrew name of what broke"
-        required: false
-        default: ""
+      trial:
+        description: "Write and publish the deck, and tell the group nothing"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,7 +22,97 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  post:
+  write:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install -q -r requirements.txt
+          curl -fsSL https://claude.ai/install.sh | bash > /dev/null 2>&1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # the big companies' names and market caps, for the coming days' earnings reports
+      - name: Get the companies
+        env:
+          STATE_REPO: twitx2003-rgb/ta-screener-state
+          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+        run: bash .github/xnews.sh bars
+
+      - name: Write the deck
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+        run: python run.py --deck-write deck.json 2> /dev/null
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: deck
+          path: deck.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write                  # the gh-pages branch; main takes tested commits only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install
+        run: python -m pip install -q -r requirements.txt
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: gh-pages
+          path: site
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: deck
+
+      - name: Publish
+        run: |
+          python run.py --deck-publish deck.json site 2> /dev/null
+          cd site
+          git config user.name "ta-screener bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "Deck $(TZ=Asia/Jerusalem date +%Y-%m-%d)"
+          git push -q origin HEAD:gh-pages
+
+      - name: Tell the group
+        env:
+          TRIAL: ${{ inputs.trial }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+        run: |
+          if [ "$TRIAL" = "true" ]; then trial=--deck-trial; else trial=""; fi
+          python run.py --deck-teaser site $trial 2> /dev/null
+
+  # owner, 2026-12-09: a broken bot must not go silent - the group hears about it
+  alert:
+    needs: [write, publish]
+    if: failure() && !inputs.trial
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -37,22 +128,7 @@ jobs:
       - name: Install
         run: python -m pip install -q -r requirements.txt
 
-      - name: Post to the group
-        env:
-          ALERT: ${{ inputs.alert }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
-        run: |
-          if [ -n "$ALERT" ]; then
-            python run.py --ci-alert "$ALERT" 2> /dev/null
-          else
-            python run.py --deck-teaser 2> /dev/null
-          fi
-
-      # owner, 2026-12-09: a broken bot must not go silent - the group hears about it
       - name: Tell the group this run broke
-        if: failure()
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

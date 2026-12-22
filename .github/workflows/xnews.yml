@@ -134,6 +134,8 @@ jobs:
             fi
             python -u run.py --ensure-live 2> /dev/null | grep -h '^ensure-live: ' || true
             python -u run.py --ensure-nightly 2> /dev/null | grep -h '^ensure-nightly: ' || true
+            # the daily market deck, from 11:50 Israel time (tascreen/deck.py)
+            python -u run.py --ensure-deck 2> /dev/null | grep -h '^ensure-deck: ' | grep -v 'not needed now' || true
             # Sundays at noon UTC: GitHub turns a quiet public repository's schedules off after 60 days
             if [ "$(date -u +%u-%H)" = "7-12" ]; then
               python -u run.py --keep-schedules 2> /dev/null | grep -h '^keep-schedules: ' || true

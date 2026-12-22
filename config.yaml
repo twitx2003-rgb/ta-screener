@@ -368,3 +368,13 @@ flow:
   # market; "wide" also lets in a stock in an uptrend or rated at least rs_min (tascreen/flow.py).
   # For the evening research, the live watch and the list; the opportunities have opp_gate.
   gate: "wide"
+
+deck:
+  # The daily market deck (owner, 2026-12-12; written in the cloud since 2026-12-22, tascreen/deck.py):
+  # Claude searches the web and writes the slides, the site is pushed, the group gets a teaser.
+  enabled: true
+  start: "11:50"             # Israel time, every day; it is out around noon
+  model: "opus"
+  effort: "medium"
+  searches: 12               # web searches, at most
+  timeout_s: 1200

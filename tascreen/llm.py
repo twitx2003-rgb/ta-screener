@@ -21,7 +21,8 @@ installed CLI 2.1.280 (`claude --help`):
   ships a native bin/claude.exe next to it, which is run directly (older installs:
   cli.js with node).
 - It runs in an empty temporary folder so no project CLAUDE.md is loaded, with no
-  built-in tools and no MCP servers.
+  built-in tools and no MCP servers. Only the daily deck (tascreen/deck.py) gets two: web
+  search and fetch (`--allowedTools` too: -p refuses a tool that would ask).
 """
 from __future__ import annotations
 
@@ -58,7 +59,7 @@ class ClaudeCodeLLM:
     CREDENTIAL_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
     EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
-    def __init__(self, *, model: str, effort: str, timeout_s: int = 600,
+    def __init__(self, *, model: str, effort: str, timeout_s: int = 600, tools: str = "",
                  command: list[str] | None = None, run=None, environ: dict | None = None):
         env = os.environ if environ is None else environ
         if env.get("CLAUDECODE") == "1":
@@ -70,6 +71,7 @@ class ClaudeCodeLLM:
         self.command = command or self.find_cli()
         self.name = f"claude-code:{model}"
         self.model, self.effort, self.timeout_s = model, effort, timeout_s
+        self.tools = tools                 # none, but for the daily deck: "WebSearch,WebFetch"
         self._run = run or subprocess.run
         self._environ = env
 
@@ -92,7 +94,8 @@ class ClaudeCodeLLM:
 
     def _args(self, system: str, schema: dict, output: str) -> list[str]:
         return [*self.command, "-p", "--output-format", output, "--json-schema", json.dumps(schema),
-                "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+                "--tools", self.tools, *(["--allowedTools", self.tools] if self.tools else []),
+                "--strict-mcp-config", "--no-session-persistence",
                 "--model", self.model, "--effort", self.effort, "--system-prompt", system]
 
     def _call(self, args: list[str], stdin: bytes):
@@ -161,6 +164,8 @@ class ClaudeCodeLLM:
             "served_by": ",".join(sorted(result.get("modelUsage") or {})) or self.model,
             # What the same tokens would cost on the API; not billed on a subscription.
             "api_equivalent_cost_usd": result.get("total_cost_usd"),
+            "web_searches": sum(int(m.get("webSearchRequests") or 0) for m in (result.get("modelUsage") or {}).values()
+                                if isinstance(m, dict)),
         }
 
 
