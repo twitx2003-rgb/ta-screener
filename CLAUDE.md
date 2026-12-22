@@ -9,7 +9,8 @@ analysis (the website was removed on 2026-09-27: the owner uses Telegram only). 
 - candlestick patterns, following Bulkowski's *Encyclopedia of Candlestick Charts*;
 - indicators.
 
-Data comes from TradingView's official MCP server. **Personal, non-commercial use
+Data comes from TradingView's official MCP server, until the bot's own sources take over
+(`tascreen/market/`, below). **Personal, non-commercial use
 only**; see `LICENSES.md`. Built phase by phase, and the owner reviews each phase
 before the next one starts.
 
@@ -206,6 +207,22 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   pass; the delay is measured hourly); the owner's lists' bars too; a run that meets the spent
   quota waits for 00:00 UTC when that fits its deadline. Expected use: ~300 calls a day. The
   market-research-pipeline project signs in to the same account: its calls count too.
+- Leaving TradingView (owner, 2026-12-22: "stop talking to TradingView, build an alternative that
+  fits the whole system"; `tascreen/market/`, plan and open questions in
+  `docs/PLAN_LEAVE_TRADINGVIEW.md`). `market.client.MarketClient` stands in the TradingView
+  client's place: same `with_session` / `call_tool`, same tool names and payload shapes, so no
+  consumer changed. Sources: Alpaca's free plan (whole-market data 15 minutes late), Yahoo's
+  chart endpoint behind it, Finnhub for new listings, Nasdaq Trader's symbol directory.
+  `prices.source` in config: "tradingview" | "market" | "auto". With "auto" TradingView goes on
+  feeding the bot, each nightly run compares its bars and patterns with our own source
+  (`market/shadow.py`, `data/prices.json`), and after 3 good nights in a row, counted only when
+  Alpaca answered, the bot moves over by itself: the first night refetches every history (two
+  sources never mix in one series), prices every 5 minutes, market caps weekly, chart links to
+  Yahoo. The way back: `source: "tradingview"`. Lists: the owner's own live on the state repo's
+  branch `lists`, edited in a group of only him and the bot (`TELEGRAM_OWNER_GROUP_ID`,
+  `lists.yml`; "מספר" there gives the group's number); the bot's list is `data/bot_list.json`.
+  `prices.yml` (by hand) checks the sources from GitHub and prints counts only. Remove
+  `tascreen/tv/` and the sign-in about two weeks after the switch, not before.
 - Money flow (owner, 2026-10-28: "stocks fitted to where the money flows; an uptrend, not a long
   sideways drift"; `tascreen/flow.py`, `flow:` in config): every night after the scan, from the
   stored bars (no TradingView call; the benchmark AMEX:SPY's bars are kept with the others), a

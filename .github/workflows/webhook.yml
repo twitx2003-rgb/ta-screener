@@ -46,6 +46,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+          TELEGRAM_OWNER_GROUP_ID: ${{ secrets.TELEGRAM_OWNER_GROUP_ID }}
           GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
         run: |
           site="$RUNNER_TEMP/ta-screener"
@@ -54,7 +55,7 @@ jobs:
           npx --yes "$VERCEL_CLI" link --yes --project ta-screener --token "$VERCEL_TOKEN" > /dev/null 2>&1
           npx --yes "$VERCEL_CLI" deploy --prod --yes --token "$VERCEL_TOKEN" \
               -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" -e TELEGRAM_CHAT_ID="$TELEGRAM_CHAT_ID" \
-              -e TELEGRAM_GROUP_ID="$TELEGRAM_GROUP_ID" \
+              -e TELEGRAM_GROUP_ID="$TELEGRAM_GROUP_ID" -e TELEGRAM_OWNER_GROUP_ID="$TELEGRAM_OWNER_GROUP_ID" \
               -e GH_DISPATCH_TOKEN="$GH_DISPATCH_TOKEN" > /dev/null 2> "$RUNNER_TEMP/deploy.txt"
           code=$?
           echo "deploy exit $code"

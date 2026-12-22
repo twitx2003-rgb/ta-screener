@@ -18,7 +18,7 @@ HARNESS = r"""
 const fn = require(process.argv[2]);
 const token = process.argv[3], owner = "42";
 const env = {TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: owner, TELEGRAM_GROUP_ID: "-555",
-             GH_DISPATCH_TOKEN: "dispatch-key"};
+             TELEGRAM_OWNER_GROUP_ID: "-77", GH_DISPATCH_TOKEN: "dispatch-key"};
 let calls = [], dispatchStatus = 204;
 global.fetch = async (url, opts) => {
   calls.push({url, body: JSON.parse(opts.body), auth: (opts.headers || {}).Authorization || null});
@@ -65,6 +65,16 @@ async function run(name, req, e = env) { calls = []; return {name, outcome: awai
   out.push(await run("members ask each other", {method: "POST", headers: good, body: update("מה נשמע?", -555, 7)}));
   out.push(await run("market talk", {method: "POST", headers: good, body: update("השוק יורד היום", -555, 7)}));
   out.push(await run("owner asks", {method: "POST", headers: good, body: update("מה קורה עם הנפט?")}, solo));
+  // the owner's own group (2026-12-22): his lists
+  for (const [name, text] of [["show", "רשימה"], ["add", "הוסף NVDA"], ["plus", "+nvda"], ["remove", "הסר AMD"],
+                              ["own ticker", "NVDA"], ["own question", "מה קורה?"], ["own talk", "בוקר טוב לכולם"]])
+    out.push(await run("mine " + name, {method: "POST", headers: good, body: update(text, -77, 42)}));
+  out.push(await run("list words in the big group", {method: "POST", headers: good, body: update("הוסף NVDA", -555, 7)}));
+  out.push(await run("number", {method: "POST", headers: good, body: update("מספר", -88, 42)}));
+  out.push(await run("number, a stranger", {method: "POST", headers: good, body: update("מספר", -88, 7)}));
+  out.push(await run("number, the big group", {method: "POST", headers: good, body: update("מספר", -555, 42)}));
+  out.push(await run("own group not set", {method: "POST", headers: good, body: update("רשימה", -77, 42)},
+                     {...env, TELEGRAM_OWNER_GROUP_ID: ""}));
   out.push(await run("get", {method: "GET", headers: good, body: update("NVDA")}));
   out.push(await run("not a symbol", {method: "POST", headers: good, body: update("rm -rf /")}, solo));
   out.push(await run("symbol", {method: "POST", headers: good, body: update(" $nvda ")}, solo));
@@ -118,8 +128,10 @@ def test_the_webhook_answers_only_the_owner_and_only_symbols(tmp_path):
     assert seen["body"]["reaction"][0]["type"] == "emoji"
     assert by["padded keys"]["outcome"] == "started"            # a pasted newline is harmless
     assert by["padded keys"]["calls"][0]["auth"] == "Bearer dispatch-key"
-    assert by["status"]["full"] == {"ok": True, "bot": True, "owner": True, "group": True, "dispatch": True}
-    assert by["status"]["empty"] == {"ok": True, "bot": False, "owner": False, "group": False, "dispatch": False}
+    assert by["status"]["full"] == {"ok": True, "bot": True, "owner": True, "group": True, "mine": True,
+                                    "dispatch": True}
+    assert by["status"]["empty"] == {"ok": True, "bot": False, "owner": False, "group": False, "mine": False,
+                                     "dispatch": False}
     # the owner's group: any member; the answer goes to the group
     asked, seen = by["member asks"]["calls"]
     assert by["member asks"]["outcome"] == "started"
@@ -139,6 +151,19 @@ def test_the_webhook_answers_only_the_owner_and_only_symbols(tmp_path):
     refused = by["refused"]["calls"][1]["body"]["text"]
     assert "סליחה" in refused and "GitHub" not in refused and "401" not in refused
     assert by["thrown"]["status"] == 200                         # Telegram never retries
+    # the owner's own group: list words start lists.yml, the rest works as in the big group
+    for name, text in (("show", "רשימה"), ("add", "הוסף NVDA"), ("plus", "+nvda"), ("remove", "הסר AMD")):
+        asked, seen = by["mine " + name]["calls"]
+        assert by["mine " + name]["outcome"] == "list" and asked["url"].endswith("/lists.yml/dispatches"), name
+        assert asked["body"]["inputs"] == {"text": text} and seen["body"]["chat_id"] == "-77", name
+    assert by["mine own ticker"]["calls"][0]["body"]["inputs"] == {"symbol": "NVDA", "chat": "-77", "quiet": ""}
+    assert by["mine own question"]["outcome"] == "asked" and by["mine own talk"]["outcome"] == "own group help"
+    assert by["list words in the big group"]["outcome"] == "group conversation"
+    # "מספר" in a new group: its number, to the owner only
+    assert by["number"]["outcome"] == "group number" and len(by["number"]["calls"]) == 1
+    assert by["number"]["calls"][0]["body"]["chat_id"] == "-88" and "-88" in by["number"]["calls"][0]["body"]["text"]
+    assert not by["number, a stranger"]["calls"] and not by["number, the big group"]["calls"]
+    assert by["own group not set"]["outcome"] == "private chat: off" and not by["own group not set"]["calls"]
     # a market question (owner, 2026-12-10): ask.yml answers it as a reply
     for name, chat, question in (("market question", "-555", "למה השוק יורד?"),
                                  ("stock question", "-555", "why is NVDA down ?!"),

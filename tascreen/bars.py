@@ -120,6 +120,9 @@ class BarsJob:
     # No new fetch starts after this moment (the live loop's nightly update stops
     # before the next open); the rest are reported as "deferred".
     stop_at: datetime | None = None
+    # Fetch every stock's whole history again (the night after the source changed,
+    # tascreen/market/shadow.py: a series must never mix two sources).
+    refetch: bool = False
 
     @property
     def target(self) -> date:
@@ -142,7 +145,17 @@ class BarsJob:
         result = SymbolResult(symbol, "failed")
         try:
             stored = self.store.read_bars(symbol)
-            if stored is not None and stored["timestamp"].iloc[-1].date() >= target:
+            again = None
+            if stored is not None and self.refetch:
+                again = await self._fetch(session, symbol, max(self.bars.history, len(stored)))
+                result.calls = 1
+                if len(again) < 0.8 * len(stored) or again["timestamp"].iloc[-1].date() < \
+                        stored["timestamp"].iloc[-1].date():
+                    log.info("%s: the new source knows less of its history; kept as it was", symbol)
+                    again = None
+            if again is not None:
+                merged, result.status, result.note = again, "refetched", "the source changed"
+            elif stored is not None and stored["timestamp"].iloc[-1].date() >= target:
                 result.status = "up_to_date"
                 merged = stored
             elif stored is None:
@@ -402,7 +415,7 @@ def update_all(client: Any, job: BarsJob, symbols: Iterable[str], *,
                     done.append(by_batch[symbol])
                     continue
                 last, rows = _stored_tail(job, symbol)
-                if last is not None and date.fromisoformat(last) >= job.target:
+                if last is not None and date.fromisoformat(last) >= job.target and not job.refetch:
                     done.append(SymbolResult(symbol, "up_to_date", last, rows))
                 else:
                     need.append(symbol)

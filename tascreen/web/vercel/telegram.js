@@ -21,6 +21,13 @@ const HELP = "שלחו סימול של מניה, למשל NVDA, ותקבלו נ�
 const GROUP_HELP = "כדי לקבל ניתוח טכני של מניה, כתבו רק את הסימול, למשל NVDA. " +
   "אפשר גם לשאול על השוק עם סימן שאלה, למשל: למה השוק יורד? " +
   "התשובה מגיעה לקבוצה תוך דקה-שתיים. לא ייעוץ השקעות.";
+// The owner's own group (TELEGRAM_OWNER_GROUP_ID; owner, 2026-12-22: his stock lists leave
+// TradingView): "רשימה", "הוסף NVDA", "הסר NVDA" start lists.yml (tascreen/market/lists.py).
+const LIST = /^(?:\/?(?:רשימה|הרשימה|הרשימות|רשימות|lists?)\s*[?!.]*$|\/?(?:הוסף|תוסיף|להוסיף|הסר|תסיר|להסיר|מחק|תמחק|add|remove|delete)\s+\S|[+-]\s*\$?[A-Za-z])/i;
+// The owner writes "מספר" in a new group with the bot: the number TELEGRAM_OWNER_GROUP_ID needs.
+const NUMBER = /^\/?(?:מספר|id)$/i;
+const OWN_HELP = "כאן מנהלים את הרשימות שלך: רשימה, הוסף NVDA, הסר NVDA. " +
+  "אפשר גם לשלוח סימול לניתוח, או שאלה על השוק עם סימן שאלה.";
 // A market question (owner, 2026-12-10: "I asked in the group why the market is falling and
 // got no answer"): a message that ends with a question mark (an Arabic one too: some
 // keyboards) and, in the group, names the market or a move ("למה השוק יורד?", "why is the
@@ -82,18 +89,19 @@ async function react(token, chat, messageId) {
 function keys(env) {
   const clean = (name) => String(env[name] || "").trim();
   return {token: clean("TELEGRAM_BOT_TOKEN"), owner: clean("TELEGRAM_CHAT_ID"),
-          group: clean("TELEGRAM_GROUP_ID"), dispatch: clean("GH_DISPATCH_TOKEN")};
+          group: clean("TELEGRAM_GROUP_ID"), mine: clean("TELEGRAM_OWNER_GROUP_ID"),
+          dispatch: clean("GH_DISPATCH_TOKEN")};
 }
 
 // GET: which keys this deployment has (yes/no only, never a value), to check a deployment.
 function status(env) {
   const k = keys(env);
   return {ok: true, bot: k.token.length > 0, owner: k.owner.length > 0, group: k.group.length > 0,
-          dispatch: k.dispatch.length > 0};
+          mine: k.mine.length > 0, dispatch: k.dispatch.length > 0};
 }
 
 async function handle(req, env) {
-  const {token, owner, group, dispatch} = keys(env);
+  const {token, owner, group, mine, dispatch} = keys(env);
   if (req.method !== "POST" || !token || !owner) return "not set up";
   if (!same((req.headers || {})["x-telegram-bot-api-secret-token"], webhookSecret(token))) return "bad secret";
   const message = (req.body && req.body.message) || {};
@@ -103,7 +111,21 @@ async function handle(req, env) {
   // "$NVDA", "$ NVDA", or the Hebrew keyboard's currency key: the shekel sign
   let asked = text.replace(/^[$₪]\s*/, "");
   let quiet = "";                       // "true": an unknown symbol gets no answer
-  if (group && chat === group) {
+  if (mine && chat === mine) {
+    // the owner's own group (only he and the bot): his lists, and what the big group may ask
+    if (from.is_bot) return "own group: a bot";
+    if (LIST.test(text)) {
+      return start(token, dispatch, chat, message.message_id, "lists.yml", {text: text.slice(0, QUESTION_MAX)});
+    }
+    if (isQuestion(text)) {
+      return start(token, dispatch, chat, message.message_id, "ask.yml",
+                   {question: text.slice(0, QUESTION_MAX), chat, message: String(message.message_id || "")});
+    }
+    if (!SYMBOL.test(asked)) {
+      await say(token, chat, OWN_HELP);
+      return "own group help";
+    }
+  } else if (group && chat === group) {
     if (from.is_bot) return "group: a bot";
     // in the group a request is a ticker in capitals, "$NVDA" or "@bot NVDA"; anything
     // else is the members' talk
@@ -122,6 +144,9 @@ async function handle(req, env) {
       if (!BARE.test(text) || chatWord(text)) return "group conversation";
       quiet = "true";
     }
+  } else if (chat.startsWith("-") && String(from.id) === owner && NUMBER.test(text)) {
+    await say(token, chat, "המספר של הקבוצה הזאת:\n" + chat);
+    return "group number";
   } else if (group) {
     // owner, 2026-12-12: "no more messages in the private chat" - with a group set up the
     // bot answers only there; the private chat gets nothing, not even the help text
@@ -158,10 +183,10 @@ async function start(token, dispatch, chat, messageId, workflow, inputs) {
   });
   if (started.status === 204) {
     await react(token, chat, messageId);
-    return workflow === "ask.yml" ? "asked" : "started";
+    return {"ask.yml": "asked", "lists.yml": "list"}[workflow] || "started";
   }
   // members get a plain sorry; the status goes to the function's log (the returned outcome)
-  const what = workflow === "ask.yml" ? "לענות על השאלה" : "להפעיל את הניתוח";
+  const what = {"ask.yml": "לענות על השאלה", "lists.yml": "לעדכן את הרשימה"}[workflow] || "להפעיל את הניתוח";
   await say(token, chat, `סליחה, לא הצלחתי ${what} כרגע. נסו שוב מאוחר יותר.`);
   return `dispatch failed (GitHub ${started.status})`;
 }

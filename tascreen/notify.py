@@ -273,9 +273,11 @@ class PrivateChat(Telegram):
 
 def owner_from_environment() -> Telegram | None:
     """The bot to the owner's private chat (TELEGRAM_CHAT_ID), even where everything else
-    goes to the group: the watchlist's alerts (owner, 2026-09-30: the group must not see it)."""
+    goes to the group: the watchlist's alerts (owner, 2026-09-30: the group must not see it).
+    With TELEGRAM_OWNER_GROUP_ID (2026-12-22: a group of only the owner and the bot, where his
+    lists are kept, tascreen/market/lists.py) they go there instead."""
     bot = from_environment()
-    chat = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+    chat = (os.environ.get("TELEGRAM_OWNER_GROUP_ID") or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
     if bot is None or not chat or not isinstance(bot, Telegram):
         return bot                     # no group set up (or a test's bot): the same chat
     return PrivateChat(bot.token, chat)

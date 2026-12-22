@@ -615,6 +615,32 @@ class FlowSettings:
         if ":" not in self.benchmark:
             raise ConfigError("flow.benchmark must be EXCHANGE:TICKER")
 
+@dataclass(frozen=True)
+class PricesSettings:
+    """Where prices, headlines and lists come from (tascreen/market/)."""
+    # "tradingview"; "market": our own sources; "auto": TradingView until `good_nights` nights
+    # in a row agreed with our own sources, then those (tascreen/market/shadow.py)
+    source: str = "tradingview"
+    good_nights: int = 3
+    # the free plan refuses the latest 15 minutes; one more for the clocks
+    delay_minutes: int = 16
+    # with our own sources there is no 50-calls-a-day limit: the session's price pass
+    # (instead of alerts.live_interval_minutes), and how often the universe is refreshed
+    live_interval_minutes: float = 5.0
+    universe_days: int = 7
+
+    def __post_init__(self):
+        if self.source not in ("tradingview", "market", "auto"):
+            raise ConfigError("prices.source must be tradingview, market or auto")
+        for name in ("good_nights", "delay_minutes", "universe_days"):
+            object.__setattr__(self, name, int(getattr(self, name)))
+        object.__setattr__(self, "live_interval_minutes", float(self.live_interval_minutes))
+        if self.good_nights < 1 or self.universe_days < 1 or self.live_interval_minutes < 1:
+            raise ConfigError("prices.good_nights, universe_days and live_interval_minutes must be at least 1")
+        if self.delay_minutes < 16:
+            raise ConfigError("prices.delay_minutes must be at least 16 (the free plan refuses the last 15)")
+
+
 _SECTIONS = {
     "paths": PathSettings,
     "tradingview": TradingViewSettings,
@@ -631,6 +657,7 @@ _SECTIONS = {
     "watchlist": WatchlistSettings,
     "setups_list": SetupsListSettings,
     "flow": FlowSettings,
+    "prices": PricesSettings,
 }
 
 
@@ -652,6 +679,7 @@ class Settings:
     watchlist: WatchlistSettings = field(default_factory=WatchlistSettings)
     setups_list: SetupsListSettings = field(default_factory=SetupsListSettings)
     flow: FlowSettings = field(default_factory=FlowSettings)
+    prices: PricesSettings = field(default_factory=PricesSettings)
 
     @property
     def data_dir(self) -> Path:

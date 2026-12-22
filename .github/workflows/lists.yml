@@ -1,0 +1,44 @@
+# The owner's message about his own stock lists, written in his private group with the bot
+# (owner, 2026-12-22: the lists leave TradingView; tascreen/market/lists.py). The webhook
+# starts it. This repository and its log are public: the message is read from the event file
+# (an input put in `env:` or in a command would be printed in the log), and only one status
+# line is printed. The lists live on the private state repository's branch `lists`.
+name: lists
+
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "The message (sent by the bot's webhook)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lists              # one edit at a time; never waits for the runs that use the state
+  cancel-in-progress: false
+
+jobs:
+  answer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install
+        run: python -m pip install -q -r requirements.txt
+
+      - name: Answer
+        env:
+          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_GROUP_ID: ${{ secrets.TELEGRAM_OWNER_GROUP_ID }}
+        run: python run.py --ci-list 2> /dev/null

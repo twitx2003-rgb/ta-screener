@@ -157,6 +157,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ci-analyze", metavar="SYMBOL",
                         help="GitHub Actions (analyst.yml): one requested analysis sent to Telegram, "
                              "kept under --archive, within --daily-limit")
+    parser.add_argument("--ci-list", action="store_true",
+                        help="GitHub Actions (lists.yml): the owner's message about his own lists")
+    parser.add_argument("--prices-check", action="store_true",
+                        help="GitHub Actions (prices.yml): can our own price sources feed the bot? Counts only")
     parser.add_argument("--ci-ask", metavar="QUESTION",
                         help="GitHub Actions (ask.yml): a market question asked in Telegram, answered "
                              "as a reply (--reply-to, --reply-message), within --daily-limit")
@@ -195,7 +199,52 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def make_tradingview(settings, interactive: bool = False):
+def _feed(settings) -> str:
+    """Who feeds the bot now: "tradingview" or "market", our own sources (tascreen/market/)."""
+    from tascreen.market import shadow
+
+    return shadow.active(settings.prices.source, settings.data_dir)
+
+
+def with_feed(settings):
+    """The settings as the current source needs them: without TradingView there are no 50 calls
+    a day to live within, so every stock gets its own bars, nothing is held back, and the
+    session is priced every few minutes."""
+    import dataclasses
+
+    from tascreen import alerts
+
+    own = _feed(settings) == "market"
+    alerts.use_own_data(own)
+    if not own:
+        return settings
+    bars = dataclasses.replace(settings.bars, batch=False, batch_gaps=False, max_calls=0, repair_calls=0,
+                               idle_repair_calls=0, session_batch=200, concurrency=200, min_interval_s=0.0)
+    session = dataclasses.replace(settings.alerts, live_interval_minutes=settings.prices.live_interval_minutes)
+    return dataclasses.replace(settings, bars=bars, alerts=session)
+
+
+def make_market(settings):
+    """The client that answers from our own sources, in the TradingView client's place."""
+    import os
+
+    from tascreen.market.client import MarketClient
+    from tascreen.market.lists import Lists, remote_from_environment
+    from tascreen.market.sources import from_environment
+
+    def saved():
+        found = usable_universe(settings)
+        return None if found is None else found[1]
+
+    return MarketClient(from_environment(dict(os.environ), settings.prices.delay_minutes),
+                        Lists(settings.data_dir, remote_from_environment()), universe=saved)
+
+
+def make_tradingview(settings, interactive: bool = False, real: bool = False):
+    """The client that feeds the bot: TradingView's, or ours once it took over. `real`:
+    TradingView's in any case (its own sign-in and diagnosis commands)."""
+    if not interactive and not real and _feed(settings) == "market":
+        return make_market(settings)
     from tascreen.tv.mcp_client import TradingViewMCP
 
     tv = settings.tradingview
@@ -214,7 +263,7 @@ def auth_tradingview(settings) -> int:
 
 def tradingview_token_status(settings) -> int:
     print()
-    for key, value in make_tradingview(settings).storage.status().items():
+    for key, value in make_tradingview(settings, real=True).storage.status().items():
         print(f"  {key:<14} {value}")
     print()
     return 0
@@ -237,7 +286,7 @@ def tradingview_probe(url: str) -> int:
 def tradingview_tools(settings) -> int:
     from tascreen.tv.mcp_client import describe_tools
 
-    tools = make_tradingview(settings).list_tools()
+    tools = make_tradingview(settings, real=True).list_tools()
     print(f"\n{len(tools)} tools:\n")
     print(describe_tools(tools))
     target = settings.log_dir / "tradingview_tools.json"
@@ -252,7 +301,7 @@ def tradingview_call(settings, spec: list[str]) -> int:
     from tascreen.tv.mcp_client import describe_result, parse_tool_args
 
     name, args = spec[0], parse_tool_args(spec[1:])
-    client = make_tradingview(settings)
+    client = make_tradingview(settings, real=True)
     print(f"\ncalling {name}({args})\n")
     for delay in (*settings.tradingview.rate_limit_delays, None):
         result = client.call_tool(name, args)
@@ -281,7 +330,7 @@ def discover(settings, names: list[str]) -> int:
         return 2
     probes = tuple(p for p in PROBES if not names or p.name in names)
     out_dir = settings.log_dir / "discover"
-    report = run_probes(make_tradingview(settings), out_dir,
+    report = run_probes(make_tradingview(settings, real=True), out_dir,
                         delays=settings.tradingview.rate_limit_delays, probes=probes)
     print_report(report, out_dir)
     return 0 if all(e["status"] == "ok" for e in report) else 1
@@ -298,6 +347,8 @@ def universe(settings) -> int:
     from tascreen.store import Store
     from tascreen.universe import fetch_universe
 
+    if _feed(settings) == "market":
+        return own_universe(settings)
     client = make_tradingview(settings)
     frame, summary = client.with_session(lambda session: fetch_universe(
         session, settings.universe, delays=settings.tradingview.rate_limit_delays))
@@ -309,6 +360,24 @@ def universe(settings) -> int:
     print(f"  bands:     {len(summary['bands'])} "
           f"({', '.join(str(b['rows']) for b in summary['bands'])} rows)")
     print(f"  saved:     {path}\n")
+    return 0
+
+
+def own_universe(settings) -> int:
+    """The universe from our own sources (tascreen/market/companies.py)."""
+    import os
+
+    from tascreen.market import companies
+    from tascreen.store import Store
+
+    cfg, key = settings.universe, (os.environ.get("FINNHUB_API_KEY") or "").strip()
+    store = Store(settings.data_dir)
+    frame, summary = companies.refresh(
+        store, make_market(settings).source, cfg.min_market_cap, drop_exchanges=cfg.drop_exchanges,
+        drop_subtypes=cfg.drop_subtypes, finnhub=companies.Finnhub(key) if key else None)
+    path = store.write_universe(_market_today(settings), frame, summary)
+    print(f"\nUniverse: {summary['kept']} stocks above ${cfg.min_market_cap / 1e9:g}B "
+          f"(in {summary['in']}, out {summary['out']}, new listings {summary['new_listings']}); {path}\n")
     return 0
 
 
@@ -347,9 +416,15 @@ def bars(settings, limit: int | None, stop_at=None) -> int:
         symbols.append(settings.flow.benchmark)       # the market the flow map measures against
     job = BarsJob(Store(settings.data_dir), settings.bars, settings.market,
                   settings.tradingview.rate_limit_delays, stop_at=stop_at)
+    from tascreen.market import shadow
+
+    job.refetch = _feed(settings) == "market" and shadow.refetch_due(settings.data_dir) and not limit
     print(f"\nBars for {len(symbols)} symbols (universe of {day}); "
           f"last completed session: {job.target}\n")
     report = update_all(make_tradingview(settings), job, symbols, priority=_followed_closely(settings, job.store))
+    if job.refetch and not report["deferred"] and len(report["failed"]) <= 0.02 * len(symbols):
+        job.store.write_holes({})            # whole histories: the holes the quota left are closed
+        shadow.refetched(settings.data_dir)
     (settings.log_dir / "bars_last_run.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"\nDone in {report['seconds']:.0f} s, {report['calls']} calls "
@@ -666,6 +741,13 @@ def ci_tick(settings, limit: int | None, max_minutes: float | None) -> int:
     if settings.research.enabled:
         step("research_weekly", lambda: _research_weekly(settings, store))
     step("market", lambda: _market_snapshot(settings, store, target))
+    if settings.prices.source == "auto":
+        # last, and never a reason to fail the night: nothing of it is sent
+        try:
+            summary["prices"] = _prices_night(settings, store, target)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("the prices comparison failed")
+            summary["prices"] = {"status": "failed", "error": type(exc).__name__}
     if settings.flow.enabled:
         step("flow_weekly", lambda: _flow_weekly(settings, store, target))
     if failed:
@@ -676,6 +758,146 @@ def ci_tick(settings, limit: int | None, max_minutes: float | None) -> int:
     if failed:
         return 1
     return 0 if not due or summary.get("complete") or summary.get("quota_spent") else 1
+
+
+def _pattern_keys(bars, symbol: str) -> set:
+    """What the scan finds on one stock's bars, to compare two sources of them."""
+    from tascreen.patterns.rules import load_rules
+    from tascreen.scan import scan_symbol
+
+    return {(symbol, d.pattern, d.direction, d.status, str(d.end)[:10]) for d in
+            scan_symbol(bars, symbol, load_rules())[1]}
+
+
+def _prices_night(settings, store, target) -> dict:
+    """Tonight's bars from our own sources beside TradingView's (tascreen/market/shadow.py)."""
+    from tascreen.market import shadow
+
+    found = usable_universe(settings)
+    if found is None:
+        return {"status": "no universe"}
+    before = shadow.read(store.root).get("active")
+    out = shadow.night(store, make_market(settings).source, found[1]["symbol"].tolist(), target,
+                       good_nights=settings.prices.good_nights, detect=_pattern_keys)
+    if out["status"] == "switched" and before != "market":
+        _tell_switched()
+    return out
+
+
+def _tell_switched() -> None:
+    """One message when the bot moves to its own prices, to the owner's own group only."""
+    import os
+
+    from tascreen import notify
+
+    if not (os.environ.get("TELEGRAM_OWNER_GROUP_ID") or "").strip():
+        return
+    owner = notify.owner_from_environment()
+    if owner is not None:
+        owner.send("✅ הבוט עבר למקור המחירים החדש, אחרי כמה לילות של השוואה טובה. "
+                   "מעכשיו מנהלים את הרשימות כאן: כתבו רשימה, הוסף NVDA או הסר NVDA.")
+
+
+def prices_check(settings) -> int:
+    """GitHub Actions (prices.yml), by hand: do the keys work, and does the free plan give what
+    the bot needs? Counts, shares and error names only: this log is public. Nothing is saved."""
+    import os
+    from datetime import datetime, timedelta, timezone
+
+    from tascreen.market import companies, shadow
+    from tascreen.market.sources import Alpaca, Yahoo
+    from tascreen.store import Store
+
+    env = {k: (os.environ.get(k) or "").strip() for k in
+           ("ALPACA_API_KEY_ID", "ALPACA_API_SECRET_KEY", "FINNHUB_API_KEY")}
+    out: dict = {"keys": {k: bool(v) for k, v in env.items()}}
+    store, now = Store(settings.data_dir), datetime.now(timezone.utc)
+    found = usable_universe(settings)
+    symbols = [] if found is None else found[1]["symbol"].tolist()
+    stored = {s: f for s in symbols if (f := store.read_bars(s)) is not None}
+    newest = max((f["timestamp"].iloc[-1].date() for f in stored.values()), default=None)
+    stored = {s: f for s, f in stored.items() if f["timestamp"].iloc[-1].date() == newest}
+    out["stored"] = {"stocks": len(stored), "session": str(newest)}
+    tickers = [s.split(":")[-1] for s in stored]
+    sources = [Yahoo()]
+    if env["ALPACA_API_KEY_ID"] and env["ALPACA_API_SECRET_KEY"]:
+        sources.insert(0, Alpaca(env["ALPACA_API_KEY_ID"], env["ALPACA_API_SECRET_KEY"],
+                                 delay_minutes=settings.prices.delay_minutes))
+
+    def tried(work):
+        try:
+            return work()
+        except Exception as exc:  # noqa: BLE001 — a check reports, it does not fail
+            log.exception("prices check")
+            return {"error": type(exc).__name__, "http": getattr(exc, "status", None)}
+
+    for source in sources:
+        def quotes(source=source):
+            got = source.quotes(tickers[:50], now)
+            return {"answered": len(got), "asked": len(tickers[:50]),
+                    "pre_market": sum(q.pre_close is not None for q in got.values()),
+                    "pre_market_volume": sum(bool(q.pre_volume) for q in got.values())}
+
+        out[source.name] = {
+            "daily": tried(lambda: shadow.compare(stored, source.daily(
+                tickers, newest - timedelta(days=16), newest))) if stored else "no bars",
+            "quotes": tried(quotes),
+            "minutes": tried(lambda: len(source.minutes("SPY", now))),
+            "news": tried(lambda: len(source.news("NVDA", 10))), "requests": source.http.requests}
+    if env["FINNHUB_API_KEY"]:
+        finnhub = companies.Finnhub(env["FINNHUB_API_KEY"])
+        out["finnhub"] = tried(lambda: {t: finnhub.profile(t) is not None for t in ("AAPL", "TSM")})
+    out["directory"] = tried(lambda: len(companies.directory()))
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+def ci_list(settings) -> int:
+    """GitHub Actions (lists.yml): the owner's message about his lists, answered in his own
+    group. The message comes from the event file, never from an argument or a variable: this
+    log is public and shows both. One status line, never a symbol."""
+    import os
+
+    from tascreen import notify
+    from tascreen.market import companies, lists
+
+    chat = (os.environ.get("TELEGRAM_OWNER_GROUP_ID") or "").strip()
+    token, remote = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip(), lists.remote_from_environment()
+    if not chat or not token or remote is None:
+        print("list: not set up")
+        return 1
+    try:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        text = str((event.get("inputs") or {}).get("text") or "")
+        bot = notify.Telegram(token, chat)
+        prices, _ = remote.read("main", "data/prices.json")
+        if settings.prices.source == "tradingview" or (
+                settings.prices.source == "auto" and (prices or {}).get("active") != "market"):
+            bot.send("הרשימות עוד מנוהלות בטריידינגוויו. הן יעברו לכאן לבד כשהבוט יסיים לעבור למקור החדש.")
+            print("list: not switched yet")
+            return 0
+        data, version = remote.read()
+        if data is None:                     # the first edit starts from TradingView's last copy
+            data, version = (remote.read("main", "data/lists.json")[0] or {}), ""
+        bots, _ = remote.read("main", "data/setups_list.json")
+        listed: dict = {}
+
+        def resolve(ticker: str) -> str | None:
+            if not listed:
+                listed.update(companies.directory(funds=True))
+            return listed[ticker][0] if ticker in listed else None
+
+        reply, changed = lists.answer(text, list(data.get("lists") or []), settings.watchlist.id, resolve=resolve,
+                                      bot_symbols=[e["symbol"] for e in (bots or {}).get("entries") or []])
+        if changed is not None:
+            remote.write({"lists": changed}, version)
+        bot.send(reply)
+    except (ScreenerError, OSError, KeyError, ValueError) as exc:
+        log.exception("the list message failed")
+        print(f"list: failed ({type(exc).__name__})")
+        return 1
+    print("list: " + ("changed" if changed is not None else "answered"))
+    return 0
 
 
 def _flow_allowed(settings, store, day) -> set[str] | None:
@@ -1524,6 +1746,10 @@ def _owner_list_stocks(settings, client, store, view) -> tuple[list[str], dict]:
     try:
         payload = client.with_session(lambda session: fetch_in_session(session, setups_list.LISTS, {}, delays=delays))
         symbols = setups_list.owner_symbols(payload, exclude={cfg.id}, exchanges=cfg.list_exchanges)
+        if _feed(settings) == "tradingview":
+            from tascreen.market import lists
+
+            lists.save_snapshot(settings.data_dir, payload, exclude={cfg.id})
     except (ScreenerError, OSError, TimeoutError, ExceptionGroup) as exc:
         log.warning("the owner's lists were not read: %s", type(exc).__name__)
         return [], {"status": f"not read: {type(exc).__name__}"}
@@ -2122,7 +2348,8 @@ def ci_analyze(settings, text: str, archive: str, daily_limit: int, reply_to: st
     if bot is None:
         print("analysis: telegram is not configured")
         return 1
-    known = {(os.environ.get(name) or "").strip() for name in ("TELEGRAM_CHAT_ID", "TELEGRAM_GROUP_ID")} - {""}
+    known = {(os.environ.get(name) or "").strip() for name in
+             ("TELEGRAM_CHAT_ID", "TELEGRAM_GROUP_ID", "TELEGRAM_OWNER_GROUP_ID")} - {""}
     if reply_to.strip() in known:
         bot.chat_id = reply_to.strip()
     store = Store(settings.data_dir)
@@ -2153,7 +2380,8 @@ def ci_ask(settings, question: str, daily_limit: int, reply_to: str = "", messag
     if bot is None:
         print("ask: telegram is not configured")
         return 1
-    known = {(os.environ.get(name) or "").strip() for name in ("TELEGRAM_CHAT_ID", "TELEGRAM_GROUP_ID")} - {""}
+    known = {(os.environ.get(name) or "").strip() for name in
+             ("TELEGRAM_CHAT_ID", "TELEGRAM_GROUP_ID", "TELEGRAM_OWNER_GROUP_ID")} - {""}
     if reply_to.strip() in known:
         bot.chat_id = reply_to.strip()
     reply = int(message_id) if message_id.strip().isdigit() else None
@@ -2414,7 +2642,18 @@ def html_escape(text: str) -> str:
 def update(settings, limit: int | None, stop_at=None) -> int:
     from tascreen.tv.data import QuotaExhausted, RateLimited
 
-    if not settings.universe.refresh:
+    if _feed(settings) == "market":
+        from tascreen.store import Store
+
+        latest = Store(settings.data_dir).latest_universe()
+        if latest is None or (_market_today(settings) - latest[0]).days >= settings.prices.universe_days:
+            try:
+                own_universe(settings)
+            except (ScreenerError, OSError, TimeoutError) as exc:      # the saved one goes on
+                log.warning("the universe was not refreshed: %s", exc)
+        if usable_universe(settings) is None:
+            return 1
+    elif not settings.universe.refresh:
         if usable_universe(settings) is None:
             return 1
     else:
@@ -2438,8 +2677,11 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     settings = load_settings(Path(args.config) if args.config else None)
     setup_logging(settings.log_dir, verbose=args.verbose)
+    settings = with_feed(settings)
 
     commands = (
+        (args.ci_list, lambda: ci_list(settings)),
+        (args.prices_check, lambda: prices_check(settings)),
         (args.auth_tradingview, lambda: auth_tradingview(settings)),
         (args.tradingview_token_status, lambda: tradingview_token_status(settings)),
         (args.tradingview_diagnose, lambda: tradingview_diagnose(settings)),

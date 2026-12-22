@@ -193,12 +193,27 @@ def _day(day: date) -> str:
 
 
 CHART_URL = "https://www.tradingview.com/chart/?symbol="
+YAHOO_CHART_URL = "https://finance.yahoo.com/chart/"
+_own_data = False            # True once the bot runs on its own market data (tascreen/market/)
+
+
+def use_own_data(on: bool) -> None:
+    """Where a ticker in a message leads: Yahoo's chart once TradingView is out (2026-12-22)."""
+    global _own_data
+    _own_data = on
+
+
+def list_place() -> str:
+    """Where the bot's setups list is, for a message about it."""
+    return "של הבוט" if _own_data else "בטריידינגוויו"
 
 
 def _link(symbol: str) -> str:
-    """The ticker, linked to its chart on TradingView (the site was removed, 2026-09-27)."""
-    ticker = html.escape(symbol.split(":")[-1])
-    return f'<a href="{CHART_URL}{urllib.parse.quote(symbol, safe="")}">{ticker}</a>'
+    """The ticker, linked to its chart (the site was removed, 2026-09-27)."""
+    plain = symbol.split(":")[-1]
+    url = YAHOO_CHART_URL + urllib.parse.quote(plain.replace(".", "-"), safe="") if _own_data \
+        else CHART_URL + urllib.parse.quote(symbol, safe="")
+    return f'<a href="{url}">{html.escape(plain)}</a>'
 
 
 def _pack(blocks: list[str]) -> list[str]:

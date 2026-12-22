@@ -19,7 +19,8 @@ def _no_real_messages(monkeypatch, tmp_path_factory):
     import tascreen.xnews
 
     for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_GROUP_ID", "GH_DISPATCH_TOKEN", "X_API_KEY",
-                 "STATE_REPO_TOKEN"):
+                 "STATE_REPO_TOKEN", "TELEGRAM_OWNER_GROUP_ID", "ALPACA_API_KEY_ID", "ALPACA_API_SECRET_KEY",
+                 "FINNHUB_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(tascreen.notify, "CREDENTIALS",
                         tmp_path_factory.getbasetemp() / "no-telegram.json")
@@ -53,10 +54,10 @@ def _no_real_tradingview(monkeypatch):
 
     real, owners = run.make_tradingview, Path("~/.ta-screener").expanduser().resolve()
 
-    def guarded(settings, interactive=False):
+    def guarded(settings, interactive=False, **kwargs):
         if owners in Path(settings.tradingview.token_path).expanduser().resolve().parents:
             raise ConfigError("TradingView is not available in tests (the owner's sign-in)")
-        return real(settings, interactive)
+        return real(settings, interactive, **kwargs)
 
     monkeypatch.setattr(run, "make_tradingview", guarded)
 

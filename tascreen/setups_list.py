@@ -565,7 +565,9 @@ def message(state: dict[str, Any], *, at_open: bool = False) -> str | None:
     events = state.get("events") or []
     if not events:
         return None
-    lines = ["📋 <b>רשימת הסטאפים בטריידינגוויו עודכנה" + (" בפתיחת המסחר" if at_open else "") + "</b>"]
+    from .alerts import list_place
+
+    lines = [f"📋 <b>רשימת הסטאפים {list_place()} עודכנה" + (" בפתיחת המסחר" if at_open else "") + "</b>"]
     for what, head in (("added", "נכנסו:"), ("renewed", "התחדשו:"),
                        ("filled", "נכנסו כדי שיהיו לפחות 10 (מחזור לא חלש, או קפיצה מהימים האחרונים):")):
         part = [e for e in events if e["what"] == what]

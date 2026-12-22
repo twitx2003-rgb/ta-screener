@@ -20,6 +20,18 @@ tradingview:
   # Seconds to wait between retries when TradingView answers 429 (rate limit).
   rate_limit_delays: [5, 15, 45]
 
+prices:
+  # Where prices, headlines and lists come from (tascreen/market/; owner, 2026-12-22: "stop
+  # talking to TradingView"). "tradingview"; "market": our own sources (Alpaca's free plan,
+  # Yahoo behind it, Finnhub for new listings); "auto": TradingView goes on feeding the bot
+  # while every night is compared with our own sources, and after good_nights good nights in
+  # a row the bot moves over by itself. The way back at any time: "tradingview".
+  source: "auto"
+  good_nights: 3
+  delay_minutes: 16          # the free plan holds back the latest 15 minutes
+  live_interval_minutes: 5   # with our own sources: a price pass every 5 minutes in the session
+  universe_days: 7           # ...and market caps refreshed once a week
+
 universe:
   # US stocks above this market cap (USD), from TradingView's screener.
   # $5B (owner, 2026-09-28; was $1B): the scan, the live watch and the pre-market reports.

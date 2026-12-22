@@ -6,6 +6,10 @@ code only: no market data, and no text from the books it follows.
 | Component | Licence | Practical limits |
 |---|---|---|
 | **TradingView MCP** (hosted service) | TradingView Terms of Use | Requires a paid TradingView plan (Essential or higher). Public beta: tool names and schemas may change. OAuth 2.1, no API key. The data it returns is for the account holder's own use. This repository holds none of it: `data/` and `logs/` are gitignored. The website binds to 127.0.0.1. **The owner chose (2026-09-23) to expose the site publicly through a VS Code tunnel, knowing this conflicts with that limit and puts the TradingView account at risk**; closing the tunnel ends it. |
+| **Alpaca Market Data API** (hosted service, Basic plan) | Alpaca's terms and market data agreement | Free account and key. 200 requests a minute; the latest 15 minutes are held back. Personal, non-commercial use; whether derived charts may be shown to a group was not confirmed. No data is stored here. |
+| **Yahoo Finance chart endpoint** | Yahoo's terms of service | Unofficial: no key, no promise, may change or refuse. Used only behind Alpaca. No data is stored here. |
+| **Finnhub API** (hosted service, free plan) | Finnhub's terms | Free key, personal use. Only profiles of new listings, a few a week. |
+| **Nasdaq Trader symbol directory** | Published by Nasdaq | Public files with tickers and names; no key. |
 | **mcp** (Python SDK) 2.2.0 | MIT | Client library only; TradingView's terms govern the data. |
 | **Claude Code** (the owner's subscription) | Anthropic's terms | Writes the channel posts of the simulated members, which the site labels as AI agents; run from a normal terminal (`run.py --channels`). No API key is used. |
 | **pandas**, **numpy**, **pyarrow**, **PyYAML** | BSD-3-Clause / BSD-3-Clause / Apache-2.0 / MIT | — |

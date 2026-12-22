@@ -52,6 +52,7 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
+from . import alerts
 from .alerts import _link, _price
 from .indicators import atr as atr_series
 
@@ -184,7 +185,7 @@ def message(day: date, chosen: list[dict], *, listed: bool) -> str:
         lines += ["", f"{n}. {_link(o['symbol'])} · {html.escape(_group(o))} · חוזק יחסי {o['rs']}"
                       f"{POPULAR_MARK if o.get('popular') else ''}",
                   f"{what(o)}", exit_line(o)]
-    lines += ["", *(["📋 כולן נכנסו לרשימה של הבוט בטריידינגוויו."] if listed else []), f"<i>{STUDY_NOTE}</i>"]
+    lines += ["", *(["📋 כולן נכנסו לרשימה של הבוט" + ("." if alerts._own_data else " בטריידינגוויו.")] if listed else []), f"<i>{STUDY_NOTE}</i>"]
     return "\n".join(lines)
 
 
