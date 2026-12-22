@@ -989,6 +989,9 @@ def prices_check(settings) -> int:
         finnhub = companies.Finnhub(env["FINNHUB_API_KEY"])
         out["finnhub"] = tried(lambda: {t: finnhub.profile(t) is not None for t in ("AAPL", "TSM")})
     out["directory"] = tried(lambda: len(companies.directory()))
+    from tascreen import keys
+
+    out["keys_days_left"] = tried(lambda: keys.days_left(dict(os.environ)))
     if _feed(settings) == "market" and symbols:          # TradingView's calls are few: never from here
         out["passes"] = tried(lambda: _passes_check(settings, symbols[:60], now))
     print(json.dumps(out, indent=2))
