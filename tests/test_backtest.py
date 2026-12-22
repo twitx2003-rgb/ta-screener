@@ -17,10 +17,10 @@ def _bars(opens, closes, start="2026-01-05"):
 
 
 def _row(symbol, outcome, breakout, resolved, *, direction="bullish", target=110.0, scale=1.0,
-         pattern="double_bottom"):
+         pattern="double_bottom", breakout_close=None):
     return {"symbol": symbol, "pattern": pattern, "direction": direction, "source": "backfill",
             "outcome": outcome, "breakout_day": breakout, "resolved_day": resolved,
-            "target": target, "scale": scale}
+            "target": target, "scale": scale, "breakout_close": breakout_close}
 
 
 BARS = _bars(opens=[100, 101, 102, 104, 106, 108, 109, 111],
@@ -49,6 +49,18 @@ def test_a_split_after_the_breakout_scales_the_target():
     ledger = pd.DataFrame([_row("S", "target", "2026-01-05", "2026-01-13", target=220.0, scale=0.5)])
     done = bt.trades(ledger, lambda s: BARS)
     assert done.iloc[0]["exit"] == 110.0                                  # 220 before a 2:1 split
+
+
+def test_a_split_after_the_row_was_decided_scales_the_target_too():
+    """The ledger keeps the scale of the day it decided the row (2026-12-22: a stock that split
+    later was counted as a gain of 1,400%)."""
+    rows = [_row("S", "target", "2026-01-05", "2026-01-13", target=1100.0, scale=1.0, breakout_close=1000.0),
+            _row("T", "target", "2026-01-05", "2026-01-13", target=110.0, scale=1.0, breakout_close=100.02),
+            _row("U", "target", "2026-01-04", "2026-01-13", target=220.0, scale=0.5, breakout_close=200.0)]
+    done = bt.trades(pd.DataFrame(rows), lambda s: BARS).set_index("symbol")
+    assert done.at["S", "exit"] == pytest.approx(110.0)                   # 10:1, after the decision
+    assert done.at["T", "exit"] == 110.0                                  # a rounding, not a split
+    assert done.at["U", "exit"] == 110.0                                  # no bar that day: the ledger's own
 
 
 def test_the_statistics_per_pattern_and_in_total():

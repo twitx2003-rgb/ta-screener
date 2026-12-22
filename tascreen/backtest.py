@@ -12,8 +12,10 @@ scans and the no-look-ahead backfill, tascreen/outcomes.py) taken as one trade.
   commissions, no slippage, one trade at a time per breakout.
 
 Prices: the ledger's levels are as seen on the breakout day; the bars may have been
-adjusted for a split since, so the target is scaled by the ledger's own `scale` (the
-bars' close on the breakout day over the ledger's breakout close).
+adjusted for a split since, so the target is scaled by today's bars' close on the breakout
+day over the ledger's breakout close. The ledger's own `scale` is not enough: it is from
+the day the row was decided, and a split after that left the target in the old prices
+(found 2026-12-22: 108 rows, one "gain" of 1,400%). It stands in only without that close.
 
 Per pattern and direction, and for all together: trades, win rate, average and median
 return, profit factor (gains over losses), average sessions held, best and worst trade,
@@ -37,6 +39,15 @@ from .outcomes import FINAL
 from .patterns.levels import day_of
 
 BULL, BEAR = "bullish", "bearish"
+
+
+def _scale(r: Any, now: float) -> float:
+    """What the ledger's levels are multiplied by to be in today's bars' prices."""
+    then = getattr(r, "breakout_close", None)
+    if then is not None and math.isfinite(float(then)) and float(then) > 0 and math.isfinite(now) and now > 0:
+        scale = now / float(then)
+        return 1.0 if abs(scale - 1) < 1e-3 else scale
+    return float(r.scale) if r.scale is not None and math.isfinite(float(r.scale)) else 1.0
 
 
 def trades(ledger: pd.DataFrame | None, bars_of: Callable[[str], pd.DataFrame | None]) -> pd.DataFrame:
@@ -64,8 +75,8 @@ def trades(ledger: pd.DataFrame | None, bars_of: Callable[[str], pd.DataFrame | 
             if j >= len(days) or days[j] != resolved:
                 continue
             entry, sign = opens[i], 1.0 if r.direction == BULL else -1.0
-            scale = float(r.scale) if r.scale is not None and math.isfinite(float(r.scale)) else 1.0
-            target = float(r.target) * scale if r.target is not None else math.nan
+            on_the_day = closes[i - 1] if i > 0 and days[i - 1] == broke else math.nan
+            target = float(r.target) * _scale(r, on_the_day) if r.target is not None else math.nan
             if not (math.isfinite(entry) and entry > 0):
                 continue
             if math.isfinite(target) and (target - entry) * sign <= 0:
