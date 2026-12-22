@@ -102,19 +102,23 @@ jobs:
           fails=0
           while :; do
             hour=$((10#$(date -u +%H)))
-            if [ -n "$X_API_KEY" ] && [ "$hour" -ge 4 ]; then    # 07:00-03:00 Israel time
+            if [ "$hour" -ge 4 ]; then    # 07:00-03:00 Israel time (Bluesky needs no key; X needs X_API_KEY)
               # one failed pass never ends the loop (2026-10-29: "bash -e" stopped two runs); its
               # error class goes to this public log, the log's tail (keys masked) to the private
               # xnews branch (data/xnews/errors.log)
               python -u run.py --xnews > "$RUNNER_TEMP/xnews.log" 2>&1 || true
               line=$(grep -h '^xnews: ' "$RUNNER_TEMP/xnews.log" | tail -n 1)
-              # a pass that could not read X counts as failed too: 2026-12-09/10 the reader's balance
-              # ran out, every pass said "read_error=ProviderError status=ok", and no news went out
-              if [ -n "$line" ] && [ "${line#*read_error=}" = "$line" ]; then fails=0; else fails=$((fails + 1)); fi
-              # three failed passes in a row (about 30 minutes without news): tell the group once
-              # (owner, 2026-12-09: a broken bot must not go silent)
+              # owner, 2026-12-09: a broken bot must not go silent. A pass that could not read the
+              # news says "alert=due" once, when three failed in a row (the count is kept in the
+              # state across runs: 2026-12-19..22 every 5.5-hour run alerted again); a pass that
+              # died before its status line is counted here, within this run
+              if [ -n "$line" ]; then fails=0; else fails=$((fails + 1)); fi
+              case "$line" in
+                *alert=due*)
+                  python -u run.py --ci-alert "קריאת החדשות (שלוש פעמים ברצף לא הצלחתי לקרוא חדשות)" 2> /dev/null || true ;;
+              esac
               if [ "$fails" -eq 3 ]; then
-                python -u run.py --ci-alert "חדשות הטוויטר (אם נגמרה היתרה לקריאת הציוצים: https://twitterapi.io/dashboard)" 2> /dev/null || true
+                python -u run.py --ci-alert "סבב החדשות" 2> /dev/null || true
               fi
               if [ -z "$line" ]; then
                 err=$(grep -oE '[A-Z][A-Za-z]*(Error|Exception|Failed|Limited|Exhausted)' "$RUNNER_TEMP/xnews.log" | tail -n 1)

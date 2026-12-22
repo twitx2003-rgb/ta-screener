@@ -294,6 +294,10 @@ class XNewsSettings:
     enabled: bool = True
     until: str = "2026-12-27"          # the owner asked for three months; after it, one notice and silence
     accounts: tuple = ()
+    # where the posts come from (owner, 2026-12-22): "bluesky" (free, tascreen/bsky.py; twitterapi.io,
+    # the X reader, shut down for good on 2026-12-19) or "x" (a twitterapi.io-shaped paid reader)
+    source: str = "bluesky"
+    bluesky_accounts: tuple = ()
     min_importance: int = 3            # 1-5; 3 = a useful Wall Street update (owner, 2026-09-28)
     weekend_min_importance: int = 4    # Saturday and Sunday: only the dramatic, and what matters for the week
     daily_read_cap: int = 2000         # posts read a day, at most (the reader is paid per post)
@@ -344,6 +348,14 @@ class XNewsSettings:
         except Exception as exc:
             raise ConfigError(f"xnews.accounts: {exc}") from None
         object.__setattr__(self, "accounts", names)
+        from .bsky import handle_name
+
+        if self.source not in ("bluesky", "x"):
+            raise ConfigError(f"xnews.source must be bluesky or x, got '{self.source}'")
+        raw = self.bluesky_accounts or ()
+        if isinstance(raw, str) or not isinstance(raw, (list, tuple)):
+            raise ConfigError("xnews.bluesky_accounts must be a list of Bluesky handles")
+        object.__setattr__(self, "bluesky_accounts", tuple(dict.fromkeys(handle_name(a) for a in raw)))
         for name in ("claude_evening_reserve", "call_summary_after_minutes"):
             object.__setattr__(self, name, int(getattr(self, name)))
         if not (0 <= self.claude_evening_reserve < self.claude_daily_cap and 0 <= self.call_summary_after_minutes <= 600):

@@ -124,7 +124,7 @@ def render_html(*, headline: str, why: str, author: str, importance: int, when: 
                    f'<span class="move" style="color:{tone}">{_e(shown)}</span></div>'
                    f'{_candles(chart["rows"])}'
                    f'<div class="note">שלושה חודשים, עד הסגירה ב-{_e(chart["last_day"])}</div></div>')
-    out.append('</div><div class="foot"><span>חדשות מ-X, בעברית</span><span>לא ייעוץ השקעות</span></div>'
+    out.append('</div><div class="foot"><span>חדשות מהרשת, בעברית</span><span>לא ייעוץ השקעות</span></div>'
                '</div></body></html>')
     return "".join(out), WIDTH, HEIGHT
 

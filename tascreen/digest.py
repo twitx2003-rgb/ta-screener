@@ -177,7 +177,7 @@ def build(now: datetime, day_log: list[dict], moves: dict[str, float], llm, mark
         "headline_he": written["headline_he"] or written["items"][0]["title_he"],
         "items": written["items"], "watch_he": written["watch_he"],
         "footer_he": (f"{count_he(len(written['items']), 'ידיעה אחת', 'ידיעות')} מתוך {len(picked)} "
-                      f"שנבחרו מ-X · {count_he(len(used), 'מקור אחד', 'מקורות')}"),
+                      f"שנבחרו מהרשת · {count_he(len(used), 'מקור אחד', 'מקורות')}"),
         "session": session.isoformat(), "dropped": dropped,
     }
 

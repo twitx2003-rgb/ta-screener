@@ -161,6 +161,16 @@ xnews:
     gurgavin, garyblack00, InvestingVisual, Mr_Derivatives, zerohedge, LizAnnSonders,
     charliebilello, KobeissiLetter, TheChartReport, CNBC, WSJmarkets, FT, ReutersBiz,
     markets, NickTimiraos, EricBalchunas, carlquintanilla, TheStalwart]
+  # Where the posts come from (2026-12-22): twitterapi.io, the paid X reader behind `accounts`,
+  # shut down for good on 2026-12-19 (HTTP 410 on every call), and no news went out for three
+  # days. Bluesky's public API is free and needs no key (tascreen/bsky.py); these verified
+  # accounts post there all day (checked live 2026-12-22). With Bluesky there is no search, so
+  # no earnings pictures and no investor-call summaries. "x" goes back to `accounts` with a
+  # twitterapi.io-shaped reader and X_API_KEY.
+  source: "bluesky"
+  bluesky_accounts: [
+    reuters.com, bloomberg.com, cnbc.com, wsj.com, financialtimes.com, apnews.com, marketwatch.com,
+    unusualwhales.bsky.social, mikezaccardi.bsky.social, carlquintanilla.bsky.social]
   min_importance: 3          # 1-5: 5 = market-moving now, 4 = relevant to specific stocks today,
                              # 3 = a useful Wall Street update (owner, 2026-09-28: not only the dramatic)
   weekend_min_importance: 4  # Saturday and Sunday: only the dramatic, and what matters for the week

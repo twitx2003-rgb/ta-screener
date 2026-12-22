@@ -62,6 +62,8 @@ SENT_KEPT = 2000             # post ids remembered so a post is never judged or 
 SUMMARY_MAX = 220            # the owner wants it short (2026-09-27): one sentence
 ANALYSIS_MAX = 360           # ...and then a short analysis (owner, same day): 1-2 sentences
 PHOTO_HOST = "https://pbs.twimg.com/"
+BSKY_PHOTO_HOST = "https://cdn.bsky.app/"   # tascreen/bsky.py: the free source since 2026-12-22
+READ_ALERT_AFTER = 3         # failed reads in a row (about 30 minutes) before the group hears of it
 # The reader's balance (owner, 2026-09-28): checked once a week, a Telegram warning when low.
 # twitterapi.io's low-balance e-mail: 1,000,000 credits = 10.00 USD; its price: 0.15 USD per
 # 1,000 posts. GET /oapi/my/info answered recharge_credits and total_bonus_credits (live, 2026-09-28).
@@ -542,8 +544,8 @@ def image_schema() -> dict:
 
 
 def fetch_image(url: str) -> tuple[str, bytes] | None:
-    """(media type, bytes) of a picture on pbs.twimg.com, or None."""
-    if not url.startswith(PHOTO_HOST):
+    """(media type, bytes) of a picture on pbs.twimg.com (X) or cdn.bsky.app (Bluesky), or None."""
+    if not url.startswith((PHOTO_HOST, BSKY_PHOTO_HOST)):
         return None
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ta-screener"}),
@@ -992,6 +994,7 @@ def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], 
                if isinstance(r, dict) and stamp - int(r.get("at", 0)) <= DAY_LOG_S]
     since = max(int(state.get("since") or stamp - first_lookback_s), stamp - MAX_LOOKBACK_S)
     read_failed = False
+    read_failures, read_alerted = int(state.get("read_failures") or 0), bool(state.get("read_alerted"))
     if reads["posts"] < daily_read_cap:
         try:
             posts = source.new_posts(accounts, since - OVERLAP_S, with_replies=with_replies)
@@ -1008,6 +1011,15 @@ def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], 
         reads["posts"] += len(posts)
         if not read_failed:                   # else the next pass reads the same window again
             since = stamp
+        # 2026-12-19..22: the reader was gone, and every 5.5-hour run of the loop told the group
+        # again. Now the failures are counted across runs: one alert when they reach
+        # READ_ALERT_AFTER, the next only after a read worked again.
+        failing = read_failures + 1 if read_failed else 0
+        if failing >= READ_ALERT_AFTER and not read_alerted:
+            summary["alert"], read_alerted = "due", True
+        elif not read_failed:
+            read_alerted = False
+        read_failures = failing
     else:
         summary["read_status"] = "daily cap"
     status = "ok"
@@ -1125,12 +1137,13 @@ def run_once(*, accounts: list[str], source: XSource, llm_factory: Callable[[], 
     summary["claude_today"] = model["calls"]
     save_state(state_path, {"since": since, "seen": seen, "pending": pending, "reads": reads, "llm": model,
                             "budget": budget, "balance": balance, "sent_recent": sent_recent[-SENT_RECENT_KEPT:],
-                            "recent": recent, "day_log": day_log, "calls": calls})
+                            "recent": recent, "day_log": day_log, "calls": calls,
+                            "read_failures": read_failures, "read_alerted": read_alerted})
     summary["status"] = status
     return summary
 
 
-ENDED_TEXT = ("📰 תקופת החדשות מ-X הסתיימה (שלושה חודשים). לא ייקראו יותר ציוצים ולא ישולם עליהם. "
+ENDED_TEXT = ("📰 תקופת החדשות הסתיימה. הבוט לא יקרא יותר חדשות. "
               "כדי להמשיך: לשנות את התאריך xnews.until בקובץ ההגדרות.")
 
 

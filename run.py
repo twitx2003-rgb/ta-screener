@@ -2235,6 +2235,19 @@ def _x_source():
     return xnews.XSource(key)
 
 
+def _news_source(settings):
+    """The news desk's reader and its accounts: Bluesky (free; the default since twitterapi.io
+    shut down on 2026-12-19) or the paid X reader."""
+    from tascreen.bsky import BlueskySource
+
+    cfg = settings.xnews
+    if cfg.source == "bluesky":
+        if not cfg.bluesky_accounts:
+            raise ConfigError("xnews.source is bluesky but xnews.bluesky_accounts is empty")
+        return BlueskySource(), list(cfg.bluesky_accounts)
+    return _x_source(), list(cfg.accounts)
+
+
 def x_discover(settings, account: str) -> int:
     """The real answer's shape, so the fields in tascreen/xnews.py are confirmed, not guessed."""
     import time
@@ -2266,7 +2279,8 @@ def x_latest(settings, minutes: int) -> int:
     if os.environ.get("GITHUB_ACTIONS"):
         raise ConfigError("--x-latest prints post texts: not in a public Actions log")
     minutes = max(5, min(int(minutes), 360))
-    posts = _x_source().new_posts(list(settings.xnews.accounts), int(time.time()) - minutes * 60)
+    source, accounts = _news_source(settings)
+    posts = source.new_posts(accounts, int(time.time()) - minutes * 60)
     for post in posts:
         print(f"[{post.created_at}] @{post.author}: {post.text}\n  {post.url}"
               + (f"\n  picture: {post.photo}" if post.photo else ""))
@@ -2327,8 +2341,10 @@ def xnews_pass(settings) -> int:
     if xnews.past_end(until=cfg.until, now=now, state_path=state_path, send=bot.send):
         print(f"xnews: status=ended (after {cfg.until})")
         return 0
+    source, accounts = _news_source(settings)
+    searchable = getattr(source, "searchable", True)
     summary = xnews.run_once(
-        accounts=list(cfg.accounts), source=_x_source(),
+        accounts=accounts, source=source,
         llm_factory=lambda: ClaudeCodeLLM(model=cfg.model, effort=cfg.effort, timeout_s=cfg.timeout_s),
         send=lambda text: bot.send(text, html=True),
         send_photo=lambda url, caption: bot.send_photo_url(url, caption, html=True),
@@ -2339,9 +2355,12 @@ def xnews_pass(settings) -> int:
         min_importance=cfg.min_importance, daily_read_cap=cfg.daily_read_cap,
         weekend_min_importance=cfg.weekend_min_importance,
         llm_daily_cap=cfg.claude_daily_cap, llm_min_interval_s=cfg.claude_every_minutes * 60,
-        max_per_round=cfg.max_per_round, daily_max=cfg.daily_max, low_balance_usd=cfg.low_balance_usd,
+        max_per_round=cfg.max_per_round, daily_max=cfg.daily_max,
+        low_balance_usd=cfg.low_balance_usd if cfg.source == "x" else 0.0,
         holdings=_saved_holdings(settings), send_private=_private_sender(),
-        market_caps=_market_caps(settings), earnings_min_cap=cfg.earnings_min_cap_usd,
+        # the earnings pictures and the call summaries are X searches: off without search
+        market_caps=_market_caps(settings) if searchable else None,
+        earnings_min_cap=cfg.earnings_min_cap_usd if searchable else 0.0,
         earnings_accounts=cfg.earnings_image_accounts,
         night_hours=(cfg.night_start, cfg.night_end), night_min_importance=cfg.night_min_importance,
         night_max_per_round=cfg.night_max_per_round,

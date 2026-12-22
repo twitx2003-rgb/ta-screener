@@ -136,7 +136,9 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
     `tascreen/premarket.py`, with the market explainer `tascreen/explain.py`), then breakout
     crossings and sharp index moves during the session (Telegram);
   - `xnews.yml`: one looping run (5.5 h, then it dispatches its continuation; GitHub cron is
-    unreliable): X news every 10 min 04-24 UTC (20 on weekends), `--ensure-live`
+    unreliable): news every 10 min 04-24 UTC (20 on weekends; since 2026-12-22 from Bluesky's
+    free public API, `tascreen/bsky.py`, `xnews.source`: twitterapi.io, the paid X reader, shut
+    down for good on 2026-12-19 with HTTP 410, and three days passed with no news), `--ensure-live`
     starts live.yml if it is missing, and `--ensure-nightly` starts run.yml when no run since
     the close succeeded (18:30-07:00 New York, at most 3 failures; 2026-10-07) (`tascreen/xnews.py`;
     own group `xnews`, seen ids on the state repo's `xnews` branch);
@@ -154,7 +156,7 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   - `eval.yml`: an analyst evaluation round (outside the `state` group).
 - State: the PRIVATE repo `twitx2003-rgb/ta-screener-state` (TradingView sign-in, data
   minus bars, full logs; bars in its `bars` release; branches `analyses` and `eval`).
-- Secrets: X_API_KEY (twitterapi.io), STATE_REPO_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, VERCEL_TOKEN, TELEGRAM_BOT_TOKEN,
+- Secrets: X_API_KEY (twitterapi.io, gone since 2026-12-19; unused while `xnews.source` is bluesky), STATE_REPO_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, VERCEL_TOKEN, TELEGRAM_BOT_TOKEN,
   TELEGRAM_CHAT_ID, GH_DISPATCH_TOKEN. Never print them.
 - This repo's Actions logs are public: print counts, dates and error class names only;
   everything else goes to the state repo. Workflow inputs go through `env:`, never
