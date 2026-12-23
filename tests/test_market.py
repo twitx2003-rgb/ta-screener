@@ -314,6 +314,27 @@ def test_the_nightly_update_runs_on_it_with_one_request_for_many_stocks(tmp_path
     assert report["counts"] == {"updated": 30} and store.read_bars(symbols[0])["timestamp"].iloc[-1].date() == TODAY
 
 
+def test_a_full_analysis_has_the_day_that_just_ended(tmp_path, monkeypatch):
+    """2026-12-23: the evening's analyses start before the night's bars are saved."""
+    store, symbols, _ = stored_universe(tmp_path)                                # bars to LAST
+    settings = load_settings()
+    object.__setattr__(settings.paths, "data", str(tmp_path))
+    source = FakeSource([s.split(":")[1] for s in symbols], last=TODAY)
+    monkeypatch.setattr(run, "make_market", lambda *a: client(source, tmp_path))
+    last = lambda now: run._newest_bars(settings, store, symbols[0], now)["timestamp"].iloc[-1].date()  # noqa: E731
+
+    assert last(ny(11)) == LAST and not source.asked                             # the session still runs
+    assert last(ny(17)) == TODAY and len(source.asked) == 1
+    assert last(ny(18)) == TODAY and len(source.asked) == 1                      # nothing is missing now
+    assert run._newest_bars(settings, store, "NYSE:NONE", ny(17)) is None
+
+    def broken(*a):
+        raise ProviderError("503")
+
+    monkeypatch.setattr(run, "make_market", broken)
+    assert last(ny(17, day=date(2026, 12, 2))) == TODAY                          # what is stored still answers
+
+
 def test_a_split_and_the_change_of_source_fetch_the_whole_history_again(tmp_path):
     store, source = Store(tmp_path), FakeSource(["AAA", "NEWER"])
     c = client(source, tmp_path, now=ny(17, day=LAST))

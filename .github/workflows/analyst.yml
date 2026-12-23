@@ -1,7 +1,7 @@
 # The chart analyst on request (analyst plan, stage T4, 2026-09-24). The owner starts it
 # from the GitHub app (Actions > analyst > Run workflow, then a symbol); later the Telegram
-# bot starts it (T5). It reads the stored daily bars only: no TradingView call, so no
-# sign-in token is used and it can run next to the nightly update (no "state" group).
+# bot starts it (T5). It reads the stored daily bars, and asks the bot's own source for the
+# sessions since (one stock): it can run next to the nightly update (no "state" group).
 # Claude Code writes the Hebrew text (the owner's subscription); the chart, the text and
 # the Pine Script go to Telegram; the analysis is kept on the "analyses" branch of the
 # PRIVATE state repository. This repository is public, and so is this log: it shows one
@@ -75,6 +75,10 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
           TELEGRAM_OWNER_GROUP_ID: ${{ secrets.TELEGRAM_OWNER_GROUP_ID }}
+          # the sessions since the stored bars (run.py _newest_bars): in the evening the
+          # night's bars are not saved yet when the analyses start
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
         run: |
           set +e
           quiet=()

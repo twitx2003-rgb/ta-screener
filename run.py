@@ -2670,6 +2670,25 @@ def datetime_stamp() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M")
 
 
+def _newest_bars(settings, store, symbol: str, now=None):
+    """One stock's stored bars, with the sessions that ended since. The evening's full analyses
+    start while the evening run still holds the night's bars, so the saved ones end a session
+    earlier, and every evening's analyses were made without the day itself (found 2026-12-23).
+    Kept on the runner only; when the source does not answer, the stored bars stand."""
+    from tascreen.bars import BarsJob
+
+    bars = store.read_bars(symbol)
+    job = BarsJob(store, settings.bars, settings.market, (0,), **({"now": now} if now else {}))
+    if bars is None or bars["timestamp"].iloc[-1].date() >= job.target or _feed(settings) != "market":
+        return bars
+    try:
+        result = make_market(settings).with_session(lambda session: job.update_symbol(session, symbol))
+        log.info("%s: %s, to %s", symbol, result.status, result.last_date)
+    except Exception as exc:  # noqa: BLE001 - yesterday's bars are better than no answer
+        log.warning("%s: not brought up to date (%s)", symbol, type(exc).__name__)
+    return store.read_bars(symbol)
+
+
 def ci_analyze(settings, text: str, archive: str, daily_limit: int, reply_to: str = "",
                quiet_unknown: bool = False) -> int:
     """GitHub Actions (analyst.yml): one requested analysis, answered in the chat it was
@@ -2691,8 +2710,9 @@ def ci_analyze(settings, text: str, archive: str, daily_limit: int, reply_to: st
         bot.chat_id = reply_to.strip()
     store = Store(settings.data_dir)
     try:
-        status = handle_request(text, bars_dir=store.bars_dir, read_bars=store.read_bars,
-                                archive=Path(archive), bot=bot, make_llm=lambda: _analyst_llm(settings),
+        status = handle_request(text, bars_dir=store.bars_dir, archive=Path(archive),
+                                read_bars=lambda s: _newest_bars(settings, store, s),
+                                bot=bot, make_llm=lambda: _analyst_llm(settings),
                                 daily_limit=daily_limit, quiet_unknown=quiet_unknown,
                                 name_of=lambda s: company_name(store.scans_dir, s, store.universe_dir))
     except Exception as exc:
