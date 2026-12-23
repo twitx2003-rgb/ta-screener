@@ -64,7 +64,8 @@ def merge_bars(stored: pd.DataFrame, fresh: pd.DataFrame,
     """Append `fresh` to `stored` if their overlapping days agree.
 
     Returns (merged, "") or (None, reason). Volume is not compared: late prints
-    revise it after the close. Fresh values replace stored ones on overlap.
+    revise it after the close. Fresh values replace stored ones on overlap; a stored day
+    that `fresh` leaves out stays (the backup source can miss a day, 2026-12-23).
     """
     stored_days = stored["timestamp"].dt.date
     fresh_days = fresh["timestamp"].dt.date
@@ -78,8 +79,7 @@ def merge_bars(stored: pd.DataFrame, fresh: pd.DataFrame,
     if rel.max() > tolerance_pct:
         return None, (f"overlapping bar {worst} differs by {rel.max():.3f}% "
                       "(split or revised history)")
-    first_fresh = fresh_days.min()
-    merged = pd.concat([stored[stored_days < first_fresh], fresh], ignore_index=True)
+    merged = pd.concat([stored[~stored_days.isin(fresh_days)], fresh]).sort_values("timestamp", ignore_index=True)
     return BARS.validate(merged), ""
 
 

@@ -2,8 +2,9 @@
 
 Status: SWITCHED on 2026-12-22, by hand (the owner did not want to wait for the 3 nights; `switch.yml`).
 Checked the same day against the stored TradingView bars: the same days, closes and patterns, and a
-rehearsal of the evening steps on a copy. Left: the rest of the owner's lists (first night), and
-removing `tascreen/tv/` about two weeks later. What follows is the plan as it was before the switch.
+rehearsal of the evening steps on a copy. The rest of the owner's lists came over in the first
+night (2026-12-23). Left: removing `tascreen/tv/` about two weeks after the switch. What follows is
+the plan as it was before the switch.
 
 Status (2026-12-22): BUILT, the four secrets are in, the nightly comparison is running. The owner
 approved everything. The code is `tascreen/market/`; `prices.source` is "auto": TradingView still

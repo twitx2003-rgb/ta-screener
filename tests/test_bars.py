@@ -128,6 +128,13 @@ def test_merge_needs_an_overlap(tmp_path):
     assert merged is None and "no overlapping" in reason
 
 
+def test_merge_keeps_a_stored_day_the_answer_left_out(tmp_path):
+    whole = asyncio.run(_job(tmp_path)._fetch(FakeOhlcv(DAY), "A:1", 300))
+    stored, fresh = whole.iloc[:-1], whole.iloc[-6:].drop(whole.index[-2])
+    merged, _ = merge_bars(stored, fresh, 0.05)
+    assert merged["timestamp"].tolist() == whole["timestamp"].tolist()
+
+
 def test_audit_separates_market_wide_closures_from_single_symbol_gaps(tmp_path):
     job, source = _job(tmp_path), FakeOhlcv(DAY)
     symbols = ["A:1", "A:2", "A:3"]

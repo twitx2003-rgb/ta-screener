@@ -16,13 +16,13 @@ import logging
 import math
 import statistics
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from ..errors import ProviderError
-from ..market_hours import is_trading_day, session_bounds
+from ..market_hours import is_trading_day, session_bounds, sessions_between
 from .http import Http
 
 log = logging.getLogger(__name__)
@@ -260,6 +260,8 @@ class Yahoo(Source):
 
     def __init__(self, http: Http | None = None):
         self.http = http or Http("yahoo", spacing_s=0.05)
+        self._empty: dict[str, list[date]] = {}              # the days without prices in the last daily answer
+        self._before: dict[str, tuple[date, float]] = {}     # the day of the last intraday chart, the close before it
 
     def _chart(self, ticker: str, params: dict[str, Any]) -> list[dict]:
         try:
@@ -275,6 +277,8 @@ class Yahoo(Source):
             return []
         if not stamps or not quote:
             return []
+        if before := (result.get("meta") or {}).get("previousClose"):          # intraday charts only
+            self._before[ticker] = ny_day(stamps[-1]), float(before)
         columns = [quote.get(k) or [None] * len(stamps) for k in ("open", "high", "low", "close", "volume")]
         return [dict(zip("tohlcv", row)) for row in zip(stamps, *columns)]
 
@@ -287,7 +291,28 @@ class Yahoo(Source):
         midnight = lambda d: int(datetime.combine(d, time(0), ZoneInfo(NY)).timestamp())  # noqa: E731
         got = self._many(tickers, {"period1": midnight(start), "period2": midnight(end + timedelta(days=1)),
                                    "interval": "1d", "events": "split"})
+        self._empty.update({t: [ny_day(b["t"]) for b in bars if clean(b) is None] for t, bars in got.items()})
         return {t: rows for t, bars in got.items() if (rows := by_day(bars))}
+
+    def quotes(self, tickers, now):
+        """Yahoo can leave the last session's daily bar empty while the next one runs (2026-12-23,
+        every stock asked), and the close of the day before it would silently stand in. The close
+        before is then the one Yahoo states beside its chart of the day; a stock without it is
+        left out, never counted from the wrong day."""
+        got, today, doubtful = super().quotes(tickers, now), now.astimezone(ZoneInfo(NY)).date(), []
+        for ticker, quote in got.items():
+            newest = max((d for d in self._empty.get(ticker, ()) if d < today), default=None)
+            if newest and sessions_between(newest, quote.day) <= 1:            # right before the quote, or after it
+                doubtful.append(ticker)
+        if late := [t for t in doubtful if t not in self._before]:
+            self.intraday(late, now)
+        for ticker in doubtful:
+            day, before = self._before.get(ticker, (None, 0.0))
+            if day == got[ticker].day and before > 0:
+                got[ticker] = replace(got[ticker], prev_close=before)
+            else:
+                del got[ticker]
+        return got
 
     def intraday(self, tickers, now):
         return self._many(tickers, {"range": "1d", "interval": "15m", "includePrePost": "true"})

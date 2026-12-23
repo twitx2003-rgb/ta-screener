@@ -239,7 +239,8 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   `--switch-now`): `data/prices.json` says `active: market`, every history was fetched again
   (splits and spin-offs adjusted, `sources.same_scale`: a second opinion from Yahoo on a long
   history with a gap). The owner's main list and the bot's list moved; the rest of his lists are
-  copied by the first nightly run with a free TradingView call (`lists_pending`). The state before
+  copied by the first nightly run with a free TradingView call (`lists_pending`; done
+  2026-12-23, so nothing asks TradingView any more). The state before
   it: branch `before-switch` of the state repository and the release asset `bars-tradingview.tar.zst`.
   Since then Finnhub also gives the weekly earnings calendar (Nasdaq's stopped answering) and the
   coming 14 days of `next_earnings` (`companies.next_reports`); before, those days stood still.

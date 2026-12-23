@@ -235,6 +235,33 @@ def test_yahoo_reads_a_chart_and_skips_empty_and_unknown():
     assert [(b["c"], b["v"]) for b in got["BRK.B"]] == [(11.0, 100.0), (11.5, 200.0)]
 
 
+def test_yahoos_empty_day_never_shifts_the_close_before():
+    """2026-12-23: Yahoo's daily bar of yesterday was empty all through the next session."""
+    friday = date(2026, 11, 27)
+    daily = {friday: 10.0, LAST: None, TODAY: 13.0}                          # LAST is the empty one
+
+    def quotes(now):
+        def opener(url, headers):
+            rows, meta = [(open_ts(d), c) for d, c in daily.items()], {}
+            if "interval=1d" not in url:                                     # the chart of the day
+                rows = [(int(min(now, ny(15, 45)).timestamp()), 13.0)]
+                meta = {} if "NEW" in url else {"previousClose": 12.0}
+            prices = {k: [c for _, c in rows] for k in ("open", "high", "low", "close", "volume")}
+            return json.dumps({"chart": {"result": [{"meta": meta, "timestamp": [t for t, _ in rows],
+                                                     "indicators": {"quote": [prices]}}]}}).encode()
+
+        return Yahoo(Http("yahoo", opener=opener, sleep=lambda s: None)).quotes(["AAA", "NEW"], now)
+
+    for now in (ny(11), ny(17)):                                             # the session, and after it
+        got = quotes(now)
+        assert set(got) == {"AAA"}                                           # NEW: no close before, no quote
+        assert (got["AAA"].close, got["AAA"].prev_close, got["AAA"].day) == (13.0, 12.0, TODAY)
+    del daily[TODAY]
+    assert quotes(ny(8)) == {}                                               # Friday is not "yesterday"
+    daily.update({friday: None, LAST: 12.0, TODAY: 13.0})
+    assert quotes(ny(11))["AAA"].prev_close == 12.0                          # an older empty day changes nothing
+
+
 def test_quotes_before_during_and_after_the_session():
     source = FakeSource(["AAA"])
     last, before = source.price("AAA", LAST), source.price("AAA", date(2026, 11, 27))
