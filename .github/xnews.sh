@@ -7,6 +7,7 @@
 #   bash .github/xnews.sh keep      commit this run's state.json and push it
 #   bash .github/xnews.sh bars      the stored bars and the companies' names and market caps
 #                                   (Sunday's earnings calendar, the daily deck)
+#   bash .github/xnews.sh list      the bot's own list of setups (the daily deck)
 #
 # Needs STATE_REPO and STATE_REPO_TOKEN, like analyst.sh.
 set -euo pipefail
@@ -54,8 +55,19 @@ bars)
         echo "bars: not downloaded"
     fi
     ;;
+list)
+    export GH_TOKEN="$STATE_REPO_TOKEN"
+    mkdir -p data
+    if gh api -H "Accept: application/vnd.github.raw+json" "repos/$STATE_REPO/contents/data/setups_list.json" \
+            > data/setups_list.json 2> /dev/null; then
+        echo "list: here"
+    else
+        rm -f data/setups_list.json
+        echo "list: not downloaded"
+    fi
+    ;;
 *)
-    echo "usage: $0 restore|keep|bars" >&2
+    echo "usage: $0 restore|keep|bars|list" >&2
     exit 2
     ;;
 esac

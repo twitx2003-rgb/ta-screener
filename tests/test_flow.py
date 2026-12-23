@@ -90,7 +90,8 @@ def test_an_entry_whose_uptrend_broke_leaves_the_setups_list():
     kept, events = setups_list.review(entries, view, lambda s: None, break_atr=0.5, keep_sessions=10,
                                       trending={"NASDAQ:AAA"})
     assert [e["symbol"] for e in kept] == ["NASDAQ:AAA"]
-    assert events == [{"symbol": "NASDAQ:BBB", "kind": "ma150", "what": "removed", "reason": "trend"}]
+    assert events == [{"symbol": "NASDAQ:BBB", "kind": "ma150", "what": "removed", "reason": "trend",
+                       "from_lists": False}]
     assert setups_list.REASONS["trend"]
 
 

@@ -54,7 +54,8 @@ leaves, and the list is refilled from last night's next-best candidates (`pool`)
 above their level, up to `min_size`.
 
 The entries are kept in the private state repo (data/setups_list.json); public logs get
-counts only.
+counts only. The daily deck shows the list, without prices and without the stocks that are
+there from the owner's own lists (deck.bot_list; owner, 2026-12-23).
 """
 from __future__ import annotations
 
@@ -379,6 +380,12 @@ def opp_setups(day: str, found: list[dict]) -> dict[str, dict[str, Any]]:
     return {s: {**e, "text": f"הזדמנות: חזרה לממוצע {e['n']} העולה"} for s, e in setups.items()}
 
 
+def _removed(entry: dict[str, Any], reason: str) -> dict[str, Any]:
+    """`from_lists` goes along: the public deck never shows a stock of the owner's own lists."""
+    return {"symbol": entry["symbol"], "kind": entry.get("kind"), "what": "removed", "reason": reason,
+            "from_lists": bool(entry.get("from_lists"))}
+
+
 def review(entries: list[dict], view: ScanView, bars_of: Callable, *, break_atr: float,
            keep_sessions: int, extra: list[str] | tuple = (),
            qualify: Callable[[dict], bool] = lambda e: True,
@@ -395,7 +402,7 @@ def review(entries: list[dict], view: ScanView, bars_of: Callable, *, break_atr:
     followed = set(view.stocks["symbol"]) | set(extra)
     for e in entries:
         def drop(reason: str) -> None:
-            events.append({"symbol": e["symbol"], "kind": e.get("kind"), "what": "removed", "reason": reason})
+            events.append(_removed(e, reason))
 
         if exchanges and e["symbol"].split(":")[0] not in exchanges:   # owner, 2026-11-24: Nasdaq only
             drop("exchange")
@@ -444,7 +451,7 @@ def cap(entries: list[dict], max_size: int) -> tuple[list[dict], list[dict]]:
     out = ordered[: len(entries) - max_size]
     gone = {e["symbol"] for e in out}
     return ([e for e in entries if e["symbol"] not in gone],
-            [{"symbol": e["symbol"], "kind": e.get("kind"), "what": "removed", "reason": "room"} for e in out])
+            [_removed(e, "room") for e in out])
 
 
 def refresh(state: dict[str, Any], found: dict[str, dict], view: ScanView, bars_of: Callable, cfg, *,
@@ -459,8 +466,7 @@ def refresh(state: dict[str, Any], found: dict[str, dict], view: ScanView, bars_
     legacy = state.get("version") in (None, 1)       # the research team's picks: replaced
     adopt = legacy or bool(state.get("adopt"))
     if legacy:
-        events += [{"symbol": e["symbol"], "kind": e.get("kind"), "what": "removed", "reason": "redefined"}
-                   for e in entries if e["symbol"] not in found]
+        events += [_removed(e, "redefined") for e in entries if e["symbol"] not in found]
         entries = []
     kept, gone = review(entries, view, bars_of, break_atr=break_atr, keep_sessions=cfg.keep_sessions,
                         extra=extra, qualify=lambda e: qualifies(e, cfg), trending=trending,
@@ -513,7 +519,7 @@ def open_review(state: dict[str, Any], prices: dict[str, float], cfg, *, break_a
     for e in state.get("entries") or []:
         price, watch, atr = prices.get(e["symbol"]), e.get("watch"), e.get("atr")
         if _finite(price) and _finite(watch) and _finite(atr) and float(price) < float(watch) - break_atr * float(atr):
-            events.append({"symbol": e["symbol"], "kind": e.get("kind"), "what": "removed", "reason": "opened_below"})
+            events.append(_removed(e, "opened_below"))
         else:
             entries.append(e)
     have = {e["symbol"] for e in entries}

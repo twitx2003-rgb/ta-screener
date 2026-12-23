@@ -8,6 +8,9 @@ search and fetch, and its job may write nowhere. Its answer, the slides as JSON,
 `publish`, which fills deck_template.html, pushes the site (the gh-pages branch, served at
 SITE_URL), waits until the new deck is the one served and posts the teaser.
 
+One slide is not Claude's: the bot's own list of setups (`bot_list`; owner, 2026-12-23), as the
+last evening left it. It is added after Claude is done, so its web tools never see it.
+
 The site is public and its numbers come from the open web. Never add a data provider's prices.
 """
 from __future__ import annotations
@@ -25,6 +28,7 @@ from zoneinfo import ZoneInfo
 from . import earnings_week
 from .errors import ProviderError
 from .market_hours import is_trading_day, last_completed_session, us_early_close
+from .setups_list import REASONS
 
 SITE_URL = "https://twitx2003-rgb.github.io/ta-screener/"
 TEMPLATE = Path(__file__).with_name("deck_template.html")
@@ -215,6 +219,57 @@ def write(llm: Any, user: str, *, searches: int) -> tuple[dict, dict]:
     if missing:
         raise ProviderError(f"the deck came back without: {', '.join(missing)}")
     return deck, usage
+
+
+# ── the bot's own list ──
+
+# why a stock is on the list (setups_list.KINDS), in the order of the slide
+LIST_GROUPS = (("retest", "חזרו לבדוק פריצה והחזיקו"), ("ma150", "החזיקו על ממוצע 150 יום"),
+               ("breakout", "פרצו בימים האחרונים"), ("ma20", "החזיקו על ממוצע 20 יום"),
+               ("alert", "התראת פריצה בזמן המסחר"), ("pick", "נבחרו בדוח הערב"),
+               ("opp", "חזרו לממוצע עולה"), ("flow", "מובילות בזרימת הכסף"))
+_LEGAL = re.compile(r",?\s+(?:Inc|Corp|Corporation|Company|Co|Ltd|Limited|PLC|N\.V|S\.A|A/S|Holdings?)\.?$", re.IGNORECASE)
+
+
+def _short_name(name: str) -> str:
+    """"Fictional Holdings, Inc." -> "Fictional": what fits on half a phone's width."""
+    while name != (name := _LEGAL.sub("", name.strip())):
+        pass
+    return name
+
+
+def _reason(text: str) -> str:
+    """A setup's words without its price zone and its volume figure; "" when a number of the
+    price source may still be in them (a decimal, a percentage)."""
+    text = re.sub(r"\s*\([\d.,]+\s*-\s*[\d.,]+\)", "", str(text or ""))
+    text = re.sub(r",? פי [\d.]+ מהממוצע|\s*\(פי [\d.]+\)|, כ-\d+% מתחת לממוצע", "", text)
+    text = re.sub(r"^(?:נשלחה כ)?הזדמנות: ", "", text)
+    return "" if re.search(r"\d[.,]\d|%", text) else text
+
+
+def bot_list(state: dict[str, Any], names: dict[str, str]) -> dict[str, Any] | None:
+    """The bot's list (setups_list.json) as its slide shows it: who is on it and why, who came in
+    and who left since the last session. The site is public: no price or level, and never a stock
+    that the bot follows only because it is on one of the owner's own lists (`from_lists`)."""
+    day, opened = str(state.get("day") or ""), str(state.get("open_day") or "")
+    shown = [e for e in state.get("entries") or [] if e.get("from_lists") is False]
+    if not day or not shown:
+        return None
+    ticker = lambda e: str(e["symbol"]).split(":")[-1]  # noqa: E731
+    stock = lambda e: {"ticker": ticker(e), "name": _short_name(names.get(e["symbol"]) or "")}  # noqa: E731
+    shown.sort(key=ticker)
+    new = [e for e in shown if str(e.get("added") or "") >= day]
+    groups = [{"name": name, "stocks": [stock(e) for e in shown if e.get("kind") == kind and e not in new]}
+              for kind, name in LIST_GROUPS]
+    left: dict[str, list[str]] = {}
+    for e in state.get("events") or []:
+        if e.get("what") == "removed" and e.get("from_lists") is False:
+            left.setdefault(REASONS.get(e.get("reason"), "יצאה"), []).append(ticker(e))
+    dm = lambda d: f"{int(d[8:])}.{int(d[5:7])}"  # noqa: E731
+    return {"as_of": f"לפתיחת המסחר ב־{dm(opened)}" if opened > day else f"לסגירה של {dm(day)}", "count": len(shown),
+            "new": [{**stock(e), "why": _reason(e.get("text"))} for e in new],
+            "groups": [g for g in groups if g["stocks"]],
+            "left": [{"why": why, "tickers": sorted(who)} for why, who in left.items()]}
 
 
 # ── the site ──

@@ -2481,6 +2481,20 @@ def telegram_webhook(settings, url: str) -> int:
     return 0
 
 
+def _deck_list(settings) -> dict | None:
+    """The bot's own list for the deck; None when it is not here: the deck goes out without it."""
+    from tascreen import deck, setups_list
+    from tascreen.store import Store
+
+    try:
+        found = Store(settings.data_dir).latest_universe()
+        names = {} if found is None else dict(zip(found[1]["symbol"], found[1]["description"].fillna("")))
+        return deck.bot_list(setups_list.read(settings.data_dir), names)
+    except Exception as exc:  # noqa: BLE001 - one slide of many
+        log.warning("deck: no list (%s)", type(exc).__name__)
+        return None
+
+
 def deck_write(settings, out: str) -> int:
     """The daily market deck (tascreen/deck.py), written by Claude with web search -> `out`."""
     import json
@@ -2517,9 +2531,13 @@ def deck_write(settings, out: str) -> int:
         log.error("deck: %s", exc)
         print(f"deck-write: status=error {type(exc).__name__}")
         return 1
+    listed = _deck_list(settings)                  # after Claude, whose tools read the web, is done
+    if listed:
+        slides["bot_list"] = listed
     Path(out).write_text(json.dumps(slides, ensure_ascii=False), encoding="utf-8")
     read = ", ".join(f"{name}={'failed' if lines is None else len(lines)}" for name, lines in facts.items())
-    print(f"deck-write: status=ok, {read}, events={len(slides['events'])}, searches={usage.get('web_searches')}")
+    print(f"deck-write: status=ok, {read}, list={listed['count'] if listed else 'none'}, "
+          f"events={len(slides['events'])}, searches={usage.get('web_searches')}")
     return 0
 
 

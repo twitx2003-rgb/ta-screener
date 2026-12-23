@@ -166,7 +166,10 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
     with web search and fetch only, no right to write; job `publish`: the site (branch `gh-pages`,
     https://twitx2003-rgb.github.io/ta-screener/, one page a day under archive/) and the group's
     teaser once the site serves it. `trial`: publish and tell nobody. The page is public: its
-    numbers come from the open web, never from our price sources. The old address
+    numbers come from the open web, never from our price sources. One slide is the bot's own
+    setups list (`deck.bot_list`; owner, 2026-12-23; address `#list`): names and reasons as the
+    last evening left them, no price, level or volume figure, and never a stock that is there
+    only from the owner's own lists (`from_lists`, on removed events too). The old address
     (telegram-market-bot, a repository closed on 2026-12-22) leads to it;
   - `tests.yml`: the tests on every push (ruff.toml: only real mistakes); no secrets, no state;
   - `backfill.yml`: Saturdays 08:00 UTC, when the pattern rules changed;

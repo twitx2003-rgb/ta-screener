@@ -2,15 +2,19 @@
 the teaser, and the guard that starts it (invented companies and numbers only)."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from datetime import date, datetime, timezone
 
+import pandas as pd
 import pytest
 
 import run
-from tascreen import deck, github
+from tascreen import deck, github, setups_list
+from tascreen.contracts import UNIVERSE
 from tascreen.errors import ProviderError
+from tascreen.store import Store
 from tascreen.xnews import Post
 
 NOON = datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc)          # 12:00 in Israel, a Wednesday
@@ -107,6 +111,58 @@ def test_the_site_has_the_deck_its_archive_copy_and_links_to_earlier_days(tmp_pa
     assert json.loads((tmp_path / "deck.json").read_text(encoding="utf-8")) == slides
 
 
+def _listed(symbol, kind="ma20", *, added="2026-12-18", text="ממוצע 20 יום החזיק כתמיכה", **more):
+    return {"symbol": f"NASDAQ:{symbol}", "kind": kind, "text": text, "added": added, "from_lists": False,
+            "watch": 41.25, "line": 41.25, "atr": 1.75, "volume": 2.5, **more}
+
+
+def _state(**changes):
+    zone = "המחיר חזר לבדוק את האזור שנפרץ (41.25-42.75) ב-21/12, החזיק מעליו וקפץ בנפח גבוה, פי 2.5 מהממוצע"
+    return {"version": setups_list.VERSION, "day": "2026-12-22", "open_day": "2026-12-22",
+            "entries": [_listed("ZQX", "retest", added="2026-12-22", text=zone), _listed("VXQ"), _listed("QZV", "opp"),
+                        _listed("XMINE", added="2026-12-22", from_lists=True), _listed("XOLD", from_lists=None)],
+            "pool": [_listed("XNEXT")], "managed": ["NASDAQ:XMINE"],
+            "events": [{"symbol": "NASDAQ:XOUT", "what": "removed", "reason": "fell_ma", "from_lists": False},
+                       {"symbol": "NASDAQ:XMINE2", "what": "removed", "reason": "fell_ma", "from_lists": True},
+                       {"symbol": "NASDAQ:XOLD2", "what": "removed", "reason": "fell_ma"},
+                       {"symbol": "NASDAQ:ZQX", "what": "added", "text": zone, "from_lists": False}], **changes}
+
+
+NAMES = {"NASDAQ:ZQX": "Zentrica Holdings, Inc.", "NASDAQ:XMINE": "Private Corp."}
+
+
+def test_the_list_slide_has_no_price_and_none_of_the_owners_own_stocks():
+    """The site is public: whatever is not in this answer is not on it."""
+    assert deck.bot_list(_state(), NAMES) == {
+        "as_of": "לסגירה של 22.12", "count": 3,
+        "new": [{"ticker": "ZQX", "name": "Zentrica",
+                 "why": "המחיר חזר לבדוק את האזור שנפרץ ב-21/12, החזיק מעליו וקפץ בנפח גבוה"}],
+        "groups": [{"name": "החזיקו על ממוצע 20 יום", "stocks": [{"ticker": "VXQ", "name": ""}]},
+                   {"name": "חזרו לממוצע עולה", "stocks": [{"ticker": "QZV", "name": ""}]}],
+        "left": [{"why": "נסגרה מתחת לממוצע: התמיכה נשברה", "tickers": ["XOUT"]}]}
+    assert [kind for kind, _ in deck.LIST_GROUPS] == list(setups_list.KINDS)     # nobody on it goes unseen
+
+
+def test_the_list_slide_after_the_open_says_so_and_without_a_list_there_is_none():
+    filled = [*_state()["entries"], _listed("XNEXT", "opp", added="2026-12-23", text="הזדמנות: חזרה לממוצע 50 העולה")]
+    got = deck.bot_list(_state(open_day="2026-12-23", entries=filled), NAMES)
+    assert got["as_of"] == "לפתיחת המסחר ב־23.12"
+    assert [(s["ticker"], s["why"]) for s in got["new"]][0] == ("XNEXT", "חזרה לממוצע 50 העולה")
+    for none in ({}, _state(day=None), _state(entries=[]), _state(entries=[_listed("XMINE", from_lists=True)])):
+        assert deck.bot_list(none, NAMES) is None
+
+
+@pytest.mark.parametrize("text, said", [
+    ("המחיר חזר לבדוק את ממוצע 150 יום ב-21/12, החזיק מעליו וקפץ בנפח מעט מעל הממוצע (פי 1.2)",
+     "המחיר חזר לבדוק את ממוצע 150 יום ב-21/12, החזיק מעליו וקפץ בנפח מעט מעל הממוצע"),
+    ("פריצה מתבנית דגל ב-21/12 בנפח נמוך, כ-20% מתחת לממוצע", "פריצה מתבנית דגל ב-21/12 בנפח נמוך"),
+    ("נשלחה כהזדמנות: חזרה לממוצע 20 העולה", "חזרה לממוצע 20 העולה"),
+    ("נבחרה בדוח הערב", "נבחרה בדוח הערב"), (None, ""),
+    ("המחיר מעל 41.25", ""), ("המחיר מעל 1,041", ""), ("עלתה 4%", "")])     # a wording not known yet
+def test_a_reason_never_carries_a_number_of_the_price_source(text, said):
+    assert deck._reason(text) == said
+
+
 def test_the_teaser_waits_until_the_new_deck_is_served():
     old, new = {"date": "22.12.2026", "generated": "12:04"}, {"date": "23.12.2026", "generated": "12:04"}
     answers, slept = iter([OSError("down"), old, new]), []
@@ -188,12 +244,21 @@ def test_the_deck_is_written_without_a_source_that_fails(monkeypatch, capsys, tm
     monkeypatch.setattr(bsky.BlueskySource, "new_posts", down)
     monkeypatch.setattr(llm, "ClaudeCodeLLM", lambda **k: claude)
     monkeypatch.delenv("FINNHUB_API_KEY", raising=False)
-    out = tmp_path / "deck.json"
-    assert run.deck_write(run.load_settings(), str(out)) == 0
-    assert capsys.readouterr().out.strip() == "deck-write: status=ok, posts=failed, reports=0, events=3, searches=7"
-    assert json.loads(out.read_text(encoding="utf-8"))["takeaway"] and "(none)" in claude.asked["user"]
+    out, settings = tmp_path / "deck.json", dataclasses.replace(run.load_settings(), root=tmp_path)
+    assert run.deck_write(settings, str(out)) == 0
+    assert capsys.readouterr().out.strip() == "deck-write: status=ok, posts=failed, reports=0, list=none, events=3, searches=7"
+    slides = json.loads(out.read_text(encoding="utf-8"))
+    assert slides["takeaway"] and "bot_list" not in slides and "(none)" in claude.asked["user"]
+    # the bot's list joins the slides once Claude is done: its web tools never hear of it
+    companies = pd.DataFrame([{**dict.fromkeys(UNIVERSE.columns, 1.0), "symbol": s, "exchange": "NASDAQ",
+                               "ticker": s.split(":")[1], "description": name} for s, name in NAMES.items()])
+    Store(settings.data_dir).write_universe(date(2026, 12, 22), companies, {})
+    setups_list.path(settings.data_dir).write_text(json.dumps(_state()), encoding="utf-8")
+    assert run.deck_write(settings, str(out)) == 0
+    assert ", list=3, " in capsys.readouterr().out and "ZQX" not in str(claude.asked)
+    assert json.loads(out.read_text(encoding="utf-8"))["bot_list"] == deck.bot_list(_state(), NAMES)
     claude.answer = _answer(headline="")
-    assert run.deck_write(run.load_settings(), str(tmp_path / "no.json")) == 1 and not (tmp_path / "no.json").exists()
+    assert run.deck_write(settings, str(tmp_path / "no.json")) == 1 and not (tmp_path / "no.json").exists()
     assert capsys.readouterr().out.strip() == "deck-write: status=error ProviderError"
 
 

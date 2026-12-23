@@ -26,6 +26,15 @@ def _no_real_messages(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _wording_of_one_source(monkeypatch):
+    """Which source the messages name is one switch for the whole process (alerts.use_own_data):
+    a test that turns it on hands it back, or the next ones pass or fail by their order."""
+    import tascreen.alerts
+
+    monkeypatch.setattr(tascreen.alerts, "_own_data", False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_claude(monkeypatch):
     """Tests never start the real Claude Code: without an explicit command, making one
     fails as it does where Claude is not installed. (The research team runs from the

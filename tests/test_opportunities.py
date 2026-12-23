@@ -372,4 +372,5 @@ def test_only_the_pick_exchanges_are_picked_and_others_leave_the_list(tmp_path):
     kept, events = setups_list.review(entries, view, lambda s: None, break_atr=1.0, keep_sessions=10,
                                       qualify=lambda e: True, exchanges=("NASDAQ",))
     assert [e["symbol"] for e in kept] == ["NASDAQ:ZQX"]
-    assert events == [{"symbol": "NYSE:ZEN", "kind": "pick", "what": "removed", "reason": "exchange"}]
+    assert events == [{"symbol": "NYSE:ZEN", "kind": "pick", "what": "removed", "reason": "exchange",
+                       "from_lists": False}]
