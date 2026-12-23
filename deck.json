@@ -255,5 +255,213 @@
  },
  "date": "23.12.2026",
  "weekday": "רביעי",
- "generated": "12:01"
+ "generated": "12:01",
+ "bot_list": {
+  "as_of": "לפתיחת המסחר ב־23.12",
+  "count": 40,
+  "new": [
+   {
+    "ticker": "ADPT",
+    "name": "Adaptive Biotechnologies",
+    "why": "חזרה לממוצע 20 העולה"
+   },
+   {
+    "ticker": "DOCU",
+    "name": "DocuSign",
+    "why": "חזרה לממוצע 50 העולה"
+   },
+   {
+    "ticker": "LSCC",
+    "name": "Lattice Semiconductor",
+    "why": "נבחרה בדוח הערב"
+   },
+   {
+    "ticker": "TENB",
+    "name": "Tenable",
+    "why": "ממוצע 20 יום החזיק כתמיכה: המחיר ירד אליו ב-16/12 וקפץ ממנו בנפח גבוה"
+   }
+  ],
+  "groups": [
+   {
+    "name": "חזרו לבדוק פריצה והחזיקו",
+    "stocks": [
+     {
+      "ticker": "CHYM",
+      "name": "Chime Financial"
+     },
+     {
+      "ticker": "DLTR",
+      "name": "Dollar Tree"
+     },
+     {
+      "ticker": "FROG",
+      "name": "JFrog"
+     },
+     {
+      "ticker": "GTLB",
+      "name": "GitLab"
+     },
+     {
+      "ticker": "NAVN",
+      "name": "Navan"
+     },
+     {
+      "ticker": "SIRI",
+      "name": "SiriusXM"
+     },
+     {
+      "ticker": "TGTX",
+      "name": "TG Therapeutics"
+     }
+    ]
+   },
+   {
+    "name": "החזיקו על ממוצע 150 יום",
+    "stocks": [
+     {
+      "ticker": "BTSG",
+      "name": "BrightSpring Health Services"
+     },
+     {
+      "ticker": "GH",
+      "name": "Guardant Health"
+     }
+    ]
+   },
+   {
+    "name": "פרצו בימים האחרונים",
+    "stocks": [
+     {
+      "ticker": "SSNC",
+      "name": "SS&C Technologies"
+     }
+    ]
+   },
+   {
+    "name": "החזיקו על ממוצע 20 יום",
+    "stocks": [
+     {
+      "ticker": "CRWD",
+      "name": "CrowdStrike"
+     },
+     {
+      "ticker": "NDAQ",
+      "name": "Nasdaq"
+     },
+     {
+      "ticker": "SHOP",
+      "name": "Shopify"
+     }
+    ]
+   },
+   {
+    "name": "נבחרו בדוח הערב",
+    "stocks": [
+     {
+      "ticker": "NTSK",
+      "name": "Netskope"
+     }
+    ]
+   },
+   {
+    "name": "חזרו לממוצע עולה",
+    "stocks": [
+     {
+      "ticker": "ABNB",
+      "name": "Airbnb"
+     },
+     {
+      "ticker": "ADP",
+      "name": "Automatic Data Processing"
+     },
+     {
+      "ticker": "AMGN",
+      "name": "Amgen"
+     },
+     {
+      "ticker": "AMRX",
+      "name": "Amneal Pharmaceuticals"
+     },
+     {
+      "ticker": "AMZN",
+      "name": "Amazon.com"
+     },
+     {
+      "ticker": "CDW",
+      "name": "CDW"
+     },
+     {
+      "ticker": "CGON",
+      "name": "CG Oncology"
+     },
+     {
+      "ticker": "CTAS",
+      "name": "Cintas"
+     },
+     {
+      "ticker": "DUOL",
+      "name": "Duolingo"
+     },
+     {
+      "ticker": "EXLS",
+      "name": "ExlService"
+     },
+     {
+      "ticker": "FOXA",
+      "name": "Fox"
+     },
+     {
+      "ticker": "GMAB",
+      "name": "Genmab"
+     },
+     {
+      "ticker": "LFST",
+      "name": "LifeStance Health Group"
+     },
+     {
+      "ticker": "MRNA",
+      "name": "Moderna"
+     },
+     {
+      "ticker": "MTCH",
+      "name": "Match Group"
+     },
+     {
+      "ticker": "PTC",
+      "name": "PTC"
+     },
+     {
+      "ticker": "SYRE",
+      "name": "Spyre Therapeutics"
+     },
+     {
+      "ticker": "VRNS",
+      "name": "Varonis Systems"
+     },
+     {
+      "ticker": "VRSK",
+      "name": "Verisk Analytics"
+     },
+     {
+      "ticker": "VTRS",
+      "name": "Viatris"
+     },
+     {
+      "ticker": "WMG",
+      "name": "Warner Music Group"
+     }
+    ]
+   },
+   {
+    "name": "מובילות בזרימת הכסף",
+    "stocks": [
+     {
+      "ticker": "OKTA",
+      "name": "Okta"
+     }
+    ]
+   }
+  ],
+  "left": []
+ }
 }
