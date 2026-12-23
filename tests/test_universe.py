@@ -233,7 +233,7 @@ def test_a_stock_trading_too_few_shares_a_day_is_not_followed(tmp_path):
     from tascreen.store import Store
 
     universe = _universe([f"NYSE:S{i}" for i in range(5)])
-    universe["avg_volume_10d"] = [40_000.0, 2_500_000.0, 999_999.0, 1_000_000.0, float("nan")]
+    universe["avg_volume"] = [40_000.0, 2_500_000.0, 999_999.0, 1_000_000.0, float("nan")]
     floor = UniverseSettings(min_market_cap=2e9, band_edges=(2e9, 1e10), min_avg_volume=1e6)
     settings = dataclasses.replace(Settings(root=tmp_path), universe=floor)
     Store(settings.data_dir).write_universe(run._market_today(settings), universe, {})
@@ -243,6 +243,8 @@ def test_a_stock_trading_too_few_shares_a_day_is_not_followed(tmp_path):
     assert len(run.usable_universe(none)[1]) == 5
     with pytest.raises(ConfigError):
         UniverseSettings(min_avg_volume=-1)
+    with pytest.raises(ConfigError):
+        UniverseSettings(avg_volume_days=2)
 
 
 def test_without_refresh_the_update_keeps_an_old_universe_and_calls_nothing(tmp_path, monkeypatch):

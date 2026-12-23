@@ -144,11 +144,11 @@ def owner_symbols(payload: dict, *, exclude: set[str], exchanges: tuple[str, ...
     return sorted(out)
 
 
-def liquid(bars: pd.DataFrame | None, floor: float, day: date) -> bool:
-    """Bars up to `day` whose last 10 sessions average at least `floor` shares a day."""
+def liquid(bars: pd.DataFrame | None, floor: float, day: date, *, days: int = 10) -> bool:
+    """Bars up to `day` whose last `days` sessions average at least `floor` shares a day."""
     if bars is None or len(bars) < 10 or day_of(bars["timestamp"].iloc[-1]) != day:
         return False
-    return float(bars["volume"].tail(10).mean()) >= floor
+    return float(bars["volume"].tail(days).mean()) >= floor
 
 
 # ------------------------------------------------------------------ the setups of one stock

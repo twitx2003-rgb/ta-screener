@@ -234,6 +234,9 @@ def test_an_owners_stock_counts_only_with_enough_volume_and_a_bar_of_the_session
     assert not setups_list.liquid(FLAT.assign(volume=400_000.0), 1e6, DAY)
     assert not setups_list.liquid(busy.iloc[:-1], 1e6, DAY)                 # stale
     assert not setups_list.liquid(None, 1e6, DAY)
+    quiet = busy.copy()                                       # two quiet weeks do not drop it (2026-12-23)
+    quiet.loc[quiet.index[-10:], "volume"] = 600_000.0
+    assert not setups_list.liquid(quiet, 1e6, DAY) and setups_list.liquid(quiet, 1e6, DAY, days=30)
 
 
 def test_an_owners_stock_is_followed_and_reviewed_from_its_own_bars():

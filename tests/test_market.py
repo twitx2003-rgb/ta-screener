@@ -135,7 +135,7 @@ def fifteen(hour, minute, close, volume=1000.0, day=TODAY):
 def universe_frame(symbols, cap=1e10):
     rows = [{**{k: None for k in UNIVERSE.columns}, "symbol": s, "exchange": s.split(":")[0], "ticker": s.split(":")[1],
              "description": f"Company {s}", "subtype": "common", "sector": "Synthetic", "industry": "Testing",
-             "currency": "USD", "market_cap": cap, "close": 10.0, "volume": 1e6, "avg_volume_10d": 2e6,
+             "currency": "USD", "market_cap": cap, "close": 10.0, "volume": 1e6, "avg_volume": 2e6,
              "tv_rsi": 50.0, "tv_ema50": 1.0, "tv_ema200": 1.0, "tv_rating": 0.1} for s in symbols]
     return pd.DataFrame(rows, columns=list(UNIVERSE.columns))
 
@@ -466,13 +466,37 @@ def test_market_caps_are_carried_by_the_price(tmp_path):
     frame, summary = companies.refresh(store, source, 4e9, now=ny(17))
     caps = dict(zip(frame["symbol"], frame["market_cap"]))
     assert caps == {"NYSE:GREW": pytest.approx(1e10), **{s: pytest.approx(5e9) for s in ["NYSE:BIG", *same]}}
-    assert frame["sector"].eq("Synthetic").all() and frame["avg_volume_10d"].eq(2e6).all()
+    assert frame["sector"].eq("Synthetic").all() and frame["avg_volume"].eq(2e6).all()
     assert summary["out"] == 2 and summary["kept"] == 10 and frame["tv_rsi"].isna().all()
     # a day later the new caps are the base: nothing is carried twice
     store.write_universe(TODAY, frame, summary)
     again, _ = companies.refresh(store, source, 4e9, now=ny(17))
     assert again["market_cap"].tolist() == frame["market_cap"].tolist()
     source.price = real
+
+
+def test_the_average_volume_is_over_the_sessions_asked_for(tmp_path):
+    """Owner, 2026-12-23: 30 sessions instead of 10, so that a quiet fortnight does not drop a stock."""
+    store = Store(tmp_path)
+    first = universe_frame(["NYSE:QUIET"], cap=8e9).rename(columns={"avg_volume": "avg_volume_10d"})
+    store.universe_dir.mkdir(parents=True)
+    first.to_parquet(store.universe_dir / "2026-09-20.parquet", index=False)       # a file of the old kind
+    assert store.latest_universe()[1]["avg_volume"].tolist() == [2e6]
+
+    class Quiet(FakeSource):
+        def daily(self, tickers, start, end):
+            out = super().daily(tickers, start, end)
+            for bar in out["QUIET"][-10:]:
+                bar["v"] = 0.5e6                      # the last two weeks: a quarter of the usual
+            return out
+
+    source = Quiet(["QUIET"], days=120)
+    volume = {n: companies.refresh(store, source, 5e9, now=ny(17), volume_days=n)[0]["avg_volume"].iloc[0]
+              for n in (10, 30)}
+    assert volume == {10: 0.5e6, 30: pytest.approx(1.5e6)}
+    assert min(start for _, start in source.asked) <= TODAY - timedelta(days=50)     # enough days for 30 sessions
+    store.write_universe(TODAY, companies.refresh(store, source, 5e9, now=ny(17), volume_days=30)[0], {})
+    assert list(pd.read_parquet(store.universe_dir / f"{TODAY.isoformat()}.parquet").columns) == list(UNIVERSE.columns)
 
 
 def test_a_refresh_that_loses_the_universe_is_refused(tmp_path):

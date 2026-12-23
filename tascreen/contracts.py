@@ -95,7 +95,7 @@ UNIVERSE = Contract(
         "market_cap": NUMERIC,
         "close": NUMERIC,
         "volume": NUMERIC,
-        "avg_volume_10d": NUMERIC,
+        "avg_volume": NUMERIC,     # shares a day over universe.avg_volume_days sessions
         "tv_rsi": NUMERIC,         # TradingView's own values, kept for cross-checks
         "tv_ema50": NUMERIC,
         "tv_ema200": NUMERIC,

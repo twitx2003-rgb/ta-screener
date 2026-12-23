@@ -212,7 +212,7 @@ class MarketClient:
                 continue
             row = {**_row(quote, stock.get("description") or "", today), "symbol": stock["symbol"],
                    "market_cap_basic": float(stock["market_cap"]),
-                   "average_volume_10d_calc": float(stock["avg_volume_10d"])}
+                   "average_volume_10d_calc": float(stock["avg_volume"])}    # over universe.avg_volume_days
             if all(_inside(row.get(k), bounds) for k, bounds in filters.items()):
                 found.append(row)
         key = str(args.get("sort_by") or "premarket_change")

@@ -381,7 +381,8 @@ def own_universe(settings) -> int:
     store = Store(settings.data_dir)
     frame, summary = companies.refresh(
         store, make_market(settings).source, cfg.min_market_cap, drop_exchanges=cfg.drop_exchanges,
-        drop_subtypes=cfg.drop_subtypes, finnhub=companies.Finnhub(key) if key else None)
+        drop_subtypes=cfg.drop_subtypes, volume_days=cfg.avg_volume_days,
+        finnhub=companies.Finnhub(key) if key else None)
     path = store.write_universe(_market_today(settings), frame, summary)
     print(f"\nUniverse: {summary['kept']} stocks above ${cfg.min_market_cap / 1e9:g}B "
           f"(in {summary['in']}, out {summary['out']}, new listings {summary['new_listings']}); {path}\n")
@@ -406,7 +407,7 @@ def usable_universe(settings, *, max_age_days: float | None = None):
     # volume floor (2026-10-05): a stock trading too few shares a day is not followed
     keep = frame["market_cap"] >= settings.universe.min_market_cap
     if settings.universe.min_avg_volume > 0:
-        keep &= frame["avg_volume_10d"] >= settings.universe.min_avg_volume
+        keep &= frame["avg_volume"] >= settings.universe.min_avg_volume
     return day, frame.loc[keep].reset_index(drop=True)
 
 
@@ -1007,6 +1008,16 @@ def prices_check(settings) -> int:
         if found is not None:
             out["reports"] = tried(reports)
     out["directory"] = tried(lambda: len(companies.directory()))
+
+    def universe():
+        cfg = settings.universe
+        frame, summary = companies.refresh(store, sources[0], cfg.min_market_cap, drop_exchanges=cfg.drop_exchanges,
+                                           drop_subtypes=cfg.drop_subtypes, volume_days=cfg.avg_volume_days, now=now)
+        after, before = set(frame.loc[frame["avg_volume"] >= cfg.min_avg_volume, "symbol"]), set(symbols)
+        return {**{k: summary[k] for k in ("known", "with_prices", "kept")}, "average_of": cfg.avg_volume_days,
+                "followed": len(after), "before": len(before), "in": len(after - before), "out": len(before - after)}
+
+    out["universe"] = tried(universe)          # what tonight's refresh would follow; not saved
     from tascreen import keys
 
     out["keys_days_left"] = tried(lambda: keys.days_left(dict(os.environ)))
@@ -1988,7 +1999,8 @@ def _owner_list_stocks(settings, client, store, view) -> tuple[list[str], dict]:
     except (ScreenerError, OSError, TimeoutError, ExceptionGroup) as exc:
         log.warning("the owner's stocks' bars were not updated: %s", type(exc).__name__)
         counts = {}
-    liquid = [s for s in extra if setups_list.liquid(store.read_bars(s), settings.universe.min_avg_volume, view.day)]
+    floor, window = settings.universe.min_avg_volume, settings.universe.avg_volume_days
+    liquid = [s for s in extra if setups_list.liquid(store.read_bars(s), floor, view.day, days=window)]
     return liquid, {"on_lists": len(symbols), "not_in_scan": len(extra), "liquid": len(liquid),
                     "bars_failed": int(counts.get("failed", 0))}
 

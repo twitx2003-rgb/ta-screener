@@ -108,7 +108,7 @@ def universe_row(row: dict[str, Any], context: str, kinds: tuple[str, ...] = ("s
         "market_cap": float(market_cap),
         "close": number("close"),
         "volume": number("volume"),
-        "avg_volume_10d": number("average_volume_10d_calc"),
+        "avg_volume": number("average_volume_10d_calc"),
         "tv_rsi": number("RSI"),
         "tv_ema50": number("EMA50"),
         "tv_ema200": number("EMA200"),

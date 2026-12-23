@@ -92,7 +92,7 @@ def fresh(close: float, change_abs: float, price: float) -> bool:
 
 async def fetch_movers(session, cfg: UniverseSettings, delays, *, min_pct: float,
                        min_volume: float, limit: int = 60) -> dict[str, Any]:
-    """The biggest fresh movers up and down (two screener calls), only stocks whose 10-day
+    """The biggest fresh movers up and down (two screener calls), only stocks whose
     average volume reaches `cfg.min_avg_volume` (owner, 2026-10-05; checked here on the row,
     not sent as a filter: thin stocks are many among big pre-market moves, so `limit` is 60)."""
     out: dict[str, Any] = {"up": [], "down": [], "stale": 0, "thin": 0}

@@ -54,11 +54,14 @@ universe:
   # universe when it is at most this many days old.
   max_age_days: 7
   # Owner, 2026-10-05: only stocks with a relatively large volume, "not a few tens of
-  # thousands": a 10-day average of at least this many shares a day (TradingView's
-  # average_volume_10d_calc). It holds for everything the bot picks: the scan, the evening
-  # report and research, the live crossings, the pre-market movers and the setups list;
-  # not for an analysis the owner asks for or his own watchlist.
+  # thousands": an average of at least this many shares a day. It holds for everything the
+  # bot picks: the scan, the evening report and research, the live crossings, the pre-market
+  # movers and the setups list; not for an analysis the owner asks for or his own watchlist.
   min_avg_volume: 1.0e6
+  # Owner, 2026-12-23: the average is over this many sessions (it was 10). About 17 stocks
+  # crossed the floor every day and 6 do now; around the holidays of 2025, when everybody
+  # trades less, about 150 of 980 dropped out for a while, against 30.
+  avg_volume_days: 30
   # Owner, 2026-10-06: foreign companies too. TradingView types them "dr" (depositary
   # receipts: TSM, ASML, ARM, BABA), which the "stock" query never returned; they come by a
   # query of their own, under the same floors. If it fails, the stocks go on alone that day.

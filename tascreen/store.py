@@ -163,9 +163,11 @@ class Store:
         days = self.universe_days()
         if not days:
             return None
-        day = days[-1]
+        return days[-1], UNIVERSE.validate(self.read_universe(days[-1]))
+
+    def read_universe(self, day: date) -> pd.DataFrame:
         frame = pd.read_parquet(self.universe_dir / f"{day.isoformat()}.parquet")
-        return day, UNIVERSE.validate(frame)
+        return frame.rename(columns={"avg_volume_10d": "avg_volume"})       # its name up to 2026-12-22
 
     # ----------------------------------------------------------------- bars
     def bars_path(self, symbol: str) -> Path:

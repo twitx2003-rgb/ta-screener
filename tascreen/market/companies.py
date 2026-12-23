@@ -55,8 +55,7 @@ def known(store: Store) -> pd.DataFrame:
     (`cap_day`: a refresh that carries a cap writes rows of its own, true on that day)."""
     frames = []
     for day in store.universe_days():
-        frame = pd.read_parquet(store.universe_dir / f"{day.isoformat()}.parquet")
-        frames.append(frame.assign(cap_day=day))
+        frames.append(store.read_universe(day).assign(cap_day=day))
     if not frames:
         raise ProviderError("no saved universe to carry forward")
     rows = pd.concat(frames, ignore_index=True)
@@ -64,9 +63,11 @@ def known(store: Store) -> pd.DataFrame:
     return rows.drop_duplicates("symbol", keep="last").reset_index(drop=True)
 
 
-def carry(rows: pd.DataFrame, bars: dict[str, list[dict]], *, stale_days: int = 7) -> pd.DataFrame:
-    """`rows` with today's market cap, close, volume and 10-day average volume. A stock without
-    recent bars (gone, renamed, halted) is left out."""
+def carry(rows: pd.DataFrame, bars: dict[str, list[dict]], *, stale_days: int = 7,
+          volume_days: int = 10) -> pd.DataFrame:
+    """`rows` with today's market cap, close, volume and the average volume of `volume_days`
+    sessions (fewer for a new listing). A stock without recent bars (gone, renamed, halted) is
+    left out."""
     newest = max((ny_day(b[-1]["t"]) for b in bars.values() if b), default=None)
     out = []
     for row in rows.to_dict("records"):
@@ -76,10 +77,10 @@ def carry(rows: pd.DataFrame, bars: dict[str, list[dict]], *, stale_days: int = 
         then = [b for b in series if ny_day(b["t"]) <= row["cap_day"]]
         if not then:
             continue                       # no price on the cap's own day: nothing to scale by
-        last, tail = series[-1], series[-10:]
+        last, tail = series[-1], series[-volume_days:]
         out.append({**row, "market_cap": float(row["market_cap"]) * last["c"] / then[-1]["c"],
                     "close": last["c"], "volume": last["v"],
-                    "avg_volume_10d": sum(b["v"] for b in tail) / len(tail),
+                    "avg_volume": sum(b["v"] for b in tail) / len(tail),
                     # TradingView's own indicators were kept for cross-checks only
                     "tv_rsi": math.nan, "tv_ema50": math.nan, "tv_ema200": math.nan, "tv_rating": math.nan})
     return pd.DataFrame(out, columns=list(rows.columns))
@@ -201,7 +202,7 @@ def new_listings(store: Store, have: set[str], finnhub: Finnhub, floor: float, t
 
 # --------------------------------------------------------------------------- the refresh
 def refresh(store: Store, source: Source, floor: float, *, drop_exchanges=(), drop_subtypes=(),
-            finnhub: Finnhub | None = None, now: datetime | None = None,
+            finnhub: Finnhub | None = None, now: datetime | None = None, volume_days: int = 10,
             listed: dict[str, tuple[str, str]] | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     """(the universe over `floor`, a summary of counts), not saved."""
     now = now or datetime.now(timezone.utc)
@@ -218,8 +219,10 @@ def refresh(store: Store, source: Source, floor: float, *, drop_exchanges=(), dr
     rows = rows[~rows["exchange"].isin(drop_exchanges) & ~rows["subtype"].isin(drop_subtypes)]
     tickers = [s.split(":")[-1] for s in rows["symbol"]]
     oldest = min(rows["cap_day"])
-    bars = source.daily(tickers, min(oldest, today - timedelta(days=20)) - timedelta(days=6), today)
-    carried = carry(rows, bars)
+    # the average's sessions in calendar days, with room for the holidays between them
+    back = timedelta(days=volume_days * 7 // 5 + 12)
+    bars = source.daily(tickers, min(oldest - timedelta(days=6), today - back), today)
+    carried = carry(rows, bars, volume_days=volume_days)
     kept = carried[carried["market_cap"] >= floor].sort_values("market_cap", ascending=False)
     previous = store.latest_universe()
     before = 0 if previous is None else int((previous[1]["market_cap"] >= floor).sum())
