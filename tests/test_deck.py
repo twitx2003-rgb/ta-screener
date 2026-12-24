@@ -152,6 +152,23 @@ def test_the_list_slide_after_the_open_says_so_and_without_a_list_there_is_none(
         assert deck.bot_list(none, NAMES) is None
 
 
+def test_the_site_gets_the_deck_as_it_was_written_with_the_bots_list(capsys, tmp_path):
+    """2026-12-24: deck_write put 39 stocks in the file, deck_publish tidied it again, and the
+    list was not on the site."""
+    source, site = tmp_path / "deck.json", tmp_path / "site"
+    written = {**deck.tidy(_answer()), "bot_list": deck.bot_list(_state(), NAMES)}
+    source.write_text(json.dumps(written), encoding="utf-8")
+    assert run.deck_publish(str(source), str(site)) == 0
+    assert capsys.readouterr().out.strip().endswith(", list=3")
+    published = json.loads((site / "deck.json").read_text(encoding="utf-8"))
+    assert published.items() >= written.items()
+    pages = [site / "index.html", *(site / "archive").glob("*.html")]
+    assert len(pages) == 2 and all('"bot_list"' in p.read_text(encoding="utf-8") for p in pages)
+    source.write_text(json.dumps(deck.tidy(_answer())), encoding="utf-8")       # no list that day
+    assert run.deck_publish(str(source), str(site)) == 0
+    assert capsys.readouterr().out.strip().endswith(", list=none")
+
+
 @pytest.mark.parametrize("text, said", [
     ("המחיר חזר לבדוק את ממוצע 150 יום ב-21/12, החזיק מעליו וקפץ בנפח מעט מעל הממוצע (פי 1.2)",
      "המחיר חזר לבדוק את ממוצע 150 יום ב-21/12, החזיק מעליו וקפץ בנפח מעט מעל הממוצע"),

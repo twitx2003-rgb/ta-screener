@@ -2548,9 +2548,11 @@ def deck_publish(source: str, site: str) -> int:
 
     from tascreen import deck
 
-    slides = deck.publish(Path(site), deck.tidy(json.loads(Path(source).read_text(encoding="utf-8"))),
+    # exactly as deck_write left it: `tidy` is for Claude's answer, and takes out the bot's list
+    slides = deck.publish(Path(site), json.loads(Path(source).read_text(encoding="utf-8")),
                           datetime.now(timezone.utc))
-    print(f"deck-publish: status=ok, {slides['date']}")
+    listed = slides.get("bot_list")
+    print(f"deck-publish: status=ok, {slides['date']}, list={listed['count'] if listed else 'none'}")
     return 0
 
 
