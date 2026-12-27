@@ -44,6 +44,7 @@ jobs:
     env:
       STATE_REPO: twitx2003-rgb/ta-screener-state
       STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+      APP_FEED: "1"                # what is sent goes to the owner's app too (tascreen/appfeed.py)
       TA_TV_TOKEN_PATH: ${{ github.workspace }}/state/tv_tokens.json
       TA_STATE_DIR: ${{ github.workspace }}/state
     steps:
@@ -126,7 +127,7 @@ jobs:
           npx --yes "$VERCEL_CLI" deploy --prod --yes --token "$VERCEL_TOKEN" \
               -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" -e TELEGRAM_CHAT_ID="$TELEGRAM_CHAT_ID" -e TELEGRAM_GROUP_ID="$TELEGRAM_GROUP_ID" \
               -e TELEGRAM_OWNER_GROUP_ID="$TELEGRAM_OWNER_GROUP_ID" \
-              -e GH_DISPATCH_TOKEN="$GH_DISPATCH_TOKEN" > deploy-url.txt 2> "$logs/vercel-deploy.txt"
+              -e GH_DISPATCH_TOKEN="$GH_DISPATCH_TOKEN" -e STATE_REPO_TOKEN="$STATE_REPO_TOKEN" > deploy-url.txt 2> "$logs/vercel-deploy.txt"
           code=$?
           echo "deploy exit $code after $(( $(date +%s) - started )) s"
           exit $code

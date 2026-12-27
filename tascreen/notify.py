@@ -102,13 +102,31 @@ def caption(text: str, limit: int = 1024) -> str:
     return right if len(right) <= limit else str(text)[:limit]
 
 
+ONE_REPORT_S = 180
+
+
 class Telegram:
     def __init__(self, token: str, chat_id: str | int | None = None, *,
                  post: Callable[[str, dict], dict] | None = None,
-                 upload: Callable[[str, dict, tuple[str, str, bytes, str]], dict] | None = None):
+                 upload: Callable[[str, dict, tuple[str, str, bytes, str]], dict] | None = None, app: Any = None):
         self.token, self.chat_id = token.strip(), chat_id
+        self.app, self.topic, self.push = app, "system", True      # the owner's app (tascreen/appfeed.py)
+        self._rang = ("", 0.0)
         self._post = post or self._http
         self._upload = upload or self._http_upload
+
+    PRIVATE = False
+
+    def _mirror(self, text: str, images: list[bytes | str] = (), *, html: bool) -> None:
+        """What Telegram took goes to the owner's app as well; it never fails a run."""
+        if self.app is None:
+            return
+        # a report of several messages (the list, then its charts) rings once; news items are stories of their own
+        now, (topic, last) = time.monotonic(), self._rang
+        goes_on = topic == self.topic and now - last < ONE_REPORT_S and topic not in ("news", "system")
+        push = self.push and not goes_on
+        if self.app.add(self.topic, text, list(images), is_html=html, private=self.PRIVATE, push=push) and push:
+            self._rang = (self.topic, now)
 
     def _http(self, method: str, params: dict) -> dict:
         return self._request(method, urllib.parse.urlencode(params).encode(), {}, 30)
@@ -197,6 +215,7 @@ class Telegram:
                                                          "allow_sending_without_reply": True})
                 reply_to = None
             self.call("sendMessage", **params)
+        self._mirror(text, html=html)
 
     def send_photo(self, content: bytes, caption: str = "", filename: str = "chart.png", *,
                    html: bool = False) -> None:
@@ -204,6 +223,7 @@ class Telegram:
         if html:
             params["parse_mode"] = "HTML"
         self._answer("sendPhoto", self._upload("sendPhoto", params, ("photo", filename, content, "image/png")))
+        self._mirror(caption, [content], html=html)
 
     def send_photo_url(self, url: str, caption: str = "", *, html: bool = False) -> None:
         """A photo Telegram fetches itself from `url` (the X news: pictures on pbs.twimg.com)."""
@@ -211,6 +231,7 @@ class Telegram:
         if html:
             params["parse_mode"] = "HTML"
         self.call("sendPhoto", **params)
+        self._mirror(caption, [url], html=html)
 
     ALBUM = 10                          # Telegram: 2..10 photos in one media group
 
@@ -236,6 +257,7 @@ class Telegram:
                 self._answer("sendMediaGroup", self._upload("sendMediaGroup", params, files))
             else:
                 self.call("sendMediaGroup", **params)
+            self._mirror("\n\n".join(text for _, text in batch if text), [content for content, _ in batch], html=True)
 
 
 _caption_of = caption          # the methods' `caption` argument shadows the function
@@ -246,6 +268,7 @@ class PrivateChat(Telegram):
     403) is logged and the run goes on: the evening run once died on it, and nothing else
     depends on these messages arriving."""
 
+    PRIVATE = True
     REFUSED = ("403", "blocked", "chat not found", "deactivated")
 
     def __init__(self, *args, **kwargs):
@@ -266,6 +289,35 @@ class PrivateChat(Telegram):
             return {"ok": True, "result": {}}
 
 
+class AppOnly(Telegram):
+    """An answer to something asked in the app: it goes to the app and to no chat."""
+
+    def __init__(self, token: str, app: Any):
+        super().__init__(token, "app", post=lambda method, params: {"ok": True, "result": {}},
+                         upload=lambda method, params, files: {"ok": True, "result": {}}, app=app)
+
+
+def tag(bot: Any, topic: str, *, push: bool = True) -> Any:
+    """`bot`, its next messages marked for the app as `topic` (appfeed.KINDS)."""
+    if isinstance(bot, Telegram):
+        bot.topic, bot.push = topic, push
+    return bot
+
+
+def answering(bot: Any, reply_to: str) -> Any:
+    """The bot that answers a request: the chat it was asked in, or the app alone ("app").
+    The group's own requests show in the app without a notification."""
+    if not isinstance(bot, Telegram):
+        return bot
+    if reply_to.strip() == "app":           # never to a chat, even when the app's feed is off
+        return tag(AppOnly(bot.token, bot.app), "analysis")
+    known = {(os.environ.get(name) or "").strip() for name in
+             ("TELEGRAM_CHAT_ID", "TELEGRAM_GROUP_ID", "TELEGRAM_OWNER_GROUP_ID")} - {""}
+    if reply_to.strip() in known:
+        bot.chat_id = reply_to.strip()
+    return tag(bot, "analysis", push=False)
+
+
 def owner_from_environment() -> Telegram | None:
     """The bot to the owner's private chat (TELEGRAM_CHAT_ID), even where everything else
     goes to the group: the watchlist's alerts (owner, 2026-09-30: the group must not see it).
@@ -275,7 +327,7 @@ def owner_from_environment() -> Telegram | None:
     chat = (os.environ.get("TELEGRAM_OWNER_GROUP_ID") or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
     if bot is None or not chat or not isinstance(bot, Telegram):
         return bot                     # no group set up (or a test's bot): the same chat
-    return PrivateChat(bot.token, chat)
+    return PrivateChat(bot.token, chat, app=bot.app)
 
 
 def from_environment() -> Telegram | None:
@@ -285,7 +337,9 @@ def from_environment() -> Telegram | None:
     token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     group = (os.environ.get("TELEGRAM_GROUP_ID") or "").strip()
     if token and chat:
-        return Telegram(token, group or chat.strip())
+        from . import appfeed
+
+        return Telegram(token, group or chat.strip(), app=appfeed.from_environment())
     path = CREDENTIALS.expanduser()
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))

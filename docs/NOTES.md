@@ -252,6 +252,23 @@ read the section you need here.
   - INDICATORS has `sma150`/`above_sma150`, and the filter parameter is `sma150`.
   - Rescanned the same day.
 
+## The owner's app (2026-12-27)
+
+- Files on the branch `app` of the state repository: `feed/<day>.json` (Israel's day) and `img/<day>/`, kept
+  60 days (`Branch.prune`, Saturdays, drops the history too); `snapshot.json`, `stocks/<letter>.json`,
+  `symbols.json` (the night's); `settings.json`, `devices.json` (the function writes them). `app.yml` makes
+  the night's files by hand, so a new app is not empty until the first night.
+- Notifications: web push without a library (`_app/push.js`, checked against RFC 8291's own example). A
+  runner posts the signed message to `/api/app?op=notify`; the function applies the owner's settings (kinds,
+  news level, quiet hours) and drops phones that are gone. A report of several messages rings once
+  (`notify.ONE_REPORT_S`). An iPhone needs iOS 16.4 and the app on the Home Screen, and is signed in there
+  separately from Safari: hence a code, not a link.
+- Look (owner: "other colours, in the direction of TradingView's new design"): black on white or white on
+  black, blue for what is pressed and for a level, green and red for prices only, pills, round letter
+  marks, a floating glass tab bar; the rail of a listed stock is red down to the exit, green up to the
+  target. No logo or asset of TradingView's. The bot's own chart pictures keep their colours.
+- To try it: `tests/app_dev/` (made-up companies; the real function over a folder that plays GitHub).
+
 ## Claude Code integration
 
 - `.mcp.json` points the `tradingview` server at `https://mcp.tradingview.com/mcp`

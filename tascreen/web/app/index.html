@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>הסורק</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="אפליקציה פרטית.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F0F0F" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="הסורק">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-180.png">
+<link rel="icon" href="/icons/icon-192.png" type="image/png">
+<link rel="preload" href="/fonts/heebo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/js/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#view">דילוג לתוכן</a>
+<header class="bar" id="bar" hidden>
+  <button class="icon-button" id="back" type="button" aria-label="חזרה" hidden></button>
+  <h1 id="title" tabindex="-1">הסורק</h1>
+  <p class="fresh" id="fresh" aria-live="polite"></p>
+  <a class="icon-button" id="gear" href="#/settings" aria-label="הגדרות"></a>
+</header>
+<main id="view" tabindex="-1"><p class="loading">טוען…</p></main>
+<nav class="tabs" id="tabs" aria-label="מסכים" hidden></nav>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<dialog class="viewer" id="viewer" aria-label="גרף"></dialog>
+<noscript>האפליקציה צריכה JavaScript.</noscript>
+</body>
+</html>

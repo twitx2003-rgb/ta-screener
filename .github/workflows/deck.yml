@@ -108,6 +108,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+          APP_FEED: "1"            # the teaser goes to the owner's app too (tascreen/appfeed.py)
         run: |
           if [ "$TRIAL" = "true" ]; then trial=--deck-trial; else trial=""; fi
           python run.py --deck-teaser site $trial 2> /dev/null

@@ -39,6 +39,7 @@ jobs:
       - name: Answer
         env:
           STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+          APP_FEED: "1"            # the answer goes to the owner's app too (tascreen/appfeed.py)
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_OWNER_GROUP_ID: ${{ secrets.TELEGRAM_OWNER_GROUP_ID }}
         run: python run.py --ci-list 2> /dev/null

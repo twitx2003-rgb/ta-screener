@@ -1,0 +1,191 @@
+"""The night's data for the owner's app (tascreen/web/app/), from what the runs already keep:
+no price source is asked for anything, nothing is worked out twice.
+
+    snapshot.json          the bot's list with its levels, the money-flow map, what became of the
+                           stocks that were sent, the market's breadth
+    stocks/<letter>.json   every followed stock: closes of half a year, its place in the map, its
+                           chart patterns
+    symbols.json           [ticker, name] of all of them, for the search
+
+Only on the branch `app` of the private state repository (tascreen/appfeed.py).
+"""
+from __future__ import annotations
+
+import json
+import math
+from datetime import date, datetime, timezone
+from typing import Any
+
+import pandas as pd
+
+from . import appfeed, flow, followup, setups_list
+from .market_hours import next_sessions, session_bounds
+from .store import Store
+from .web.data import ScanView
+from .web.labels import INDUSTRIES, SECTORS
+
+CLOSES = 126                       # half a year of sessions
+SPARK = 45                         # the small line beside a stock on the list
+PATTERNS_SHOWN = 4
+SESSIONS_AHEAD = 12                # the trading days the app knows, holidays and short days too
+MARKET_TZ = "America/New_York"
+
+
+def _num(x: Any, digits: int = 2) -> float | None:
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return None
+    return round(x, digits) if math.isfinite(x) else None
+
+
+def _price(x: Any) -> float | None:
+    value = _num(x, 6)
+    return value if value is None else round(value, 4 if abs(value) < 1 else 2)
+
+
+def _text(x: Any) -> str | None:
+    return x.strip() if isinstance(x, str) and x.strip() else None
+
+
+def _closes(bars: pd.DataFrame | None, upto: date) -> pd.DataFrame | None:
+    if bars is None or bars.empty:
+        return None
+    return bars.loc[bars["timestamp"].dt.date <= upto]
+
+
+def stocks(store: Store, view: ScanView, snap: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """ticker -> what its page shows."""
+    d = view.detections
+    chart = d.loc[(d["family"] == "chart") & d["status"].isin(["breakout", "forming"])]
+    patterns: dict[str, list[dict]] = {}
+    for r in chart.to_dict("records"):
+        have = patterns.setdefault(r["symbol"], [])
+        if len(have) < PATTERNS_SHOWN:
+            line = r["breakout_price"] if r["status"] == "breakout" else r["trigger_down" if r["direction"] == "bearish"
+                                                                            else "trigger_up"]
+            have.append({"name": r["name_he"], "status": r["status"], "direction": r["direction"],
+                         "line": _price(line), "target": _price(r.get("target")), "day": r["event_day"].isoformat()})
+    rated = (snap or {}).get("stocks") or {}
+    out = {}
+    for row in view.stocks.to_dict("records"):
+        bars = _closes(store.read_bars(row["symbol"]), view.day)
+        if bars is None or len(bars) < 2:
+            continue
+        close, last = bars["close"].astype(float), bars.tail(CLOSES)
+        year, x = bars.tail(252), rated.get(row["symbol"]) or {}
+        averages = {str(n): _price(close.tail(n).mean()) for n in (20, 50, 150) if len(close) >= n}
+        ticker = row["symbol"].split(":")[-1]
+        one = {"symbol": row["symbol"], "ticker": ticker, "name": _text(row.get("description")),
+               "group": INDUSTRIES.get(row.get("industry") or "") or SECTORS.get(row.get("sector") or ""),
+               "cap": _num(row.get("market_cap"), 0), "day": last["timestamp"].iloc[-1].date().isoformat(),
+               "close": _price(close.iloc[-1]), "change": _num((close.iloc[-1] / close.iloc[-2] - 1) * 100),
+               "volume": _num(row.get("rel_volume")), "averages": averages,
+               "high": _price(year["high"].max()), "low": _price(year["low"].min()),
+               "days": [t.strftime("%y%m%d") for t in last["timestamp"]], "closes": [_price(c) for c in last["close"]],
+               "earnings": _day(row.get("next_earnings")), "patterns": patterns.get(row["symbol"], [])}
+        if x:
+            one.update(rs=x.get("rs"), missing=x.get("missing") or [], passes=bool(x.get("passes")))
+        out[ticker] = {k: v for k, v in one.items() if v is not None}
+    return out
+
+
+def _day(value: Any) -> str | None:
+    try:
+        stamp = pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return None
+    return None if stamp is pd.NaT else stamp.date().isoformat()
+
+
+def bot_list(store: Store, view: ScanView, break_atr: float) -> dict[str, Any]:
+    """The bot's list: each stock with why it is there, its level, its exit (a close more than
+    `break_atr` ATRs under the level: setups_list.review) and its target."""
+    state = setups_list.read(store.root)
+    names = dict(zip(view.stocks["symbol"], view.stocks["description"])) if "description" in view.stocks else {}
+    entries = []
+    for e in state.get("entries") or []:
+        bars = _closes(store.read_bars(e["symbol"]), view.day)
+        level, atr = e.get("watch"), e.get("atr")
+        has_level = e.get("level") != "none" and _num(level) is not None
+        one = {"symbol": e["symbol"], "ticker": e["symbol"].split(":")[-1], "name": _text(names.get(e["symbol"])),
+               "kind": e.get("kind"), "kind_he": setups_list.KIND_HE.get(e.get("kind") or "", ""),
+               "text": e.get("text"), "since": e.get("since"), "mine": bool(e.get("from_lists")),
+               "target": _price(e.get("target")), "level": _price(level) if has_level else None,
+               "exit": _price(float(level) - break_atr * float(atr)) if has_level and _num(atr) is not None else None}
+        if bars is not None and len(bars) > 1:
+            close = bars["close"].astype(float)
+            one.update(close=_price(close.iloc[-1]), change=_num((close.iloc[-1] / close.iloc[-2] - 1) * 100),
+                       spark=[_price(c) for c in close.tail(SPARK)])
+        entries.append({k: v for k, v in one.items() if v is not None})
+    entries.sort(key=lambda e: (e.get("since") or "", e["ticker"]), reverse=True)
+    left = [{"ticker": e["symbol"].split(":")[-1], "reason": setups_list.REASONS.get(e.get("reason"), "")}
+            for e in state.get("events") or [] if e.get("what") == "removed"]
+    return {"day": state.get("day"), "entries": entries, "left": left}
+
+
+def _group(g: dict[str, Any]) -> dict[str, Any]:
+    names = INDUSTRIES if g.get("kind") == "industry" else SECTORS
+    return {"name": names.get(g["name"], g["name"]), "r63": _num((g.get("r63") or 0) * 100, 1),
+            "flow": _num(g.get("flow"), 3), "quadrant": g.get("quadrant")}
+
+
+def money(snap: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not snap or not snap.get("stocks"):
+        return None
+    lead = set(snap.get("leading_industries") or [])
+    industries = snap.get("industries") or []
+    best = sorted((s for s in snap.get("passing") or [] if s in snap["stocks"]), key=lambda s: -snap["stocks"][s]["rs"])
+    return {"day": snap["day"], "market": {k: _num((v or 0) * 100, 1) for k, v in (snap.get("benchmark") or {}).items()},
+            "leading": [_group(g) for g in industries if g["name"] in lead][:8],
+            "fading": [_group(g) for g in reversed(industries)
+                       if g.get("quadrant") in ("lagging", "weakening") and (g.get("flow") or 0) < 0][:5],
+            "stocks": [{"ticker": snap["stocks"][s]["ticker"], "rs": snap["stocks"][s]["rs"]} for s in best[:12]],
+            "passing": len(snap.get("passing") or []), "followed": len(snap["stocks"])}
+
+
+def results(store: Store, target: date, benchmark: str) -> dict[str, Any]:
+    """What became of everything sent in the last weeks (tascreen/followup.py)."""
+    items = followup.followed(store, target)
+    rows = [{"ticker": x["symbol"].split(":")[-1], "kind": x["kind"], "kind_he": followup.KIND_HE[x["kind"]],
+             "day": x["day"], "event": x["event"], "end": x["end"].isoformat(), "pct": _num(x["pct"], 1),
+             "entry": _price(x["entry"]), "last": _price(x["last"]), "exit": _price(x.get("exit")),
+             "target": _price(x.get("target"))} for x in followup.newest(items)]
+    rows.sort(key=lambda x: (x["event"] is not None, -(x["pct"] or 0)))
+    table = followup.results(items, store.read_bars(benchmark))
+    return {"items": rows, "table": [{"kind": k, "name": followup.KINDS_HE[k], **{
+        f: (_num(v, 1) if isinstance(v, float) else v) for f, v in r.items()}} for k, r in table.items()]}
+
+
+def build(store: Store, view: ScanView, *, benchmark: str, break_atr: float,
+          now: datetime | None = None) -> dict[str, bytes]:
+    """path -> content of every file of the night."""
+    snap = flow.read(store.root, view.day.isoformat())
+    every = stocks(store, view, snap)
+    above = view.stocks["close"] > view.stocks["sma150"]
+    known = view.stocks["sma150"].notna()
+    snapshot = {"day": view.day.isoformat(),
+                "at": (now or datetime.now(timezone.utc)).isoformat(timespec="seconds"),
+                "sessions": [[t.astimezone(timezone.utc).isoformat() for t in session_bounds(d, MARKET_TZ)]
+                             for d in [view.day, *next_sessions(view.day, SESSIONS_AHEAD)]],
+                "breadth": _num(above[known].mean() * 100, 0) if known.any() else None,
+                "list": bot_list(store, view, break_atr), "flow": money(snap),
+                "results": results(store, view.day, benchmark)}
+    files: dict[str, Any] = {"snapshot.json": snapshot,
+                             "symbols.json": [[t, x.get("name") or ""] for t, x in sorted(every.items())]}
+    for ticker, one in sorted(every.items()):
+        files.setdefault(f"stocks/{shard(ticker)}.json", {})[ticker] = one
+    return {p: json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+            for p, data in files.items()}
+
+
+def shard(ticker: str) -> str:
+    return ticker[0].upper() if ticker[:1].isascii() and ticker[:1].isalpha() else "0"
+
+
+def publish(feed: appfeed.Feed, files: dict[str, bytes], today: date) -> dict[str, Any]:
+    feed.branch.write(files)
+    out: dict[str, Any] = {"files": len(files)}
+    if today.weekday() == 5:                 # Saturday: the quiet day
+        out["pruned"] = feed.branch.prune(today)
+    return out

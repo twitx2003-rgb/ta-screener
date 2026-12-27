@@ -170,6 +170,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ci-analyze", metavar="SYMBOL",
                         help="GitHub Actions (analyst.yml): one requested analysis sent to Telegram, "
                              "kept under --archive, within --daily-limit")
+    parser.add_argument("--app-data", action="store_true",
+                        help="GitHub Actions: save the night's data for the owner's app (app.yml)")
     parser.add_argument("--ci-list", action="store_true",
                         help="GitHub Actions (lists.yml): the owner's message about his own lists")
     parser.add_argument("--switch-now", action="store_true",
@@ -766,6 +768,11 @@ def ci_tick(settings, limit: int | None, max_minutes: float | None) -> int:
             summary["prices"] = {"status": "failed", "error": type(exc).__name__}
     if settings.flow.enabled:
         step("flow_weekly", lambda: _flow_weekly(settings, store, target))
+    try:                                     # last, and never a reason to fail the night
+        summary["app"] = _app_data(settings, store)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("the app's data was not saved")
+        summary["app"] = {"status": "failed", "error": type(exc).__name__}
     if failed:
         summary["failed_steps"] = failed
     summary["seconds"] = round((datetime.now(timezone.utc) - started).total_seconds())
@@ -774,6 +781,40 @@ def ci_tick(settings, limit: int | None, max_minutes: float | None) -> int:
     if failed:
         return 1
     return 0 if not due or summary.get("complete") or summary.get("quota_spent") else 1
+
+
+def _app_data(settings, store) -> dict:
+    """The night's data for the owner's app (tascreen/appdata.py). Counts only."""
+    from datetime import datetime, timezone
+
+    from tascreen import appdata, appfeed
+    from tascreen.analyst import load_rules as analyst_rules
+    from tascreen.patterns.rules import load_rules
+    from tascreen.web.data import ScanRepository
+
+    feed = appfeed.from_environment()
+    if feed is None:
+        return {"status": "off"}
+    view = ScanRepository(store, load_rules()).current()
+    if view is None:
+        return {"status": "no scan"}
+    files = appdata.build(store, view, benchmark=settings.flow.benchmark,
+                          break_atr=float(analyst_rules()["support_break_atr"]))
+    return {"status": "saved", **appdata.publish(feed, files, datetime.now(timezone.utc).date())}
+
+
+def app_data(settings) -> int:
+    """`--app-data` (app.yml): the same by hand, so a new app is not empty until the night."""
+    from tascreen.store import Store
+
+    try:
+        done = _app_data(settings, Store(settings.data_dir))
+    except Exception as exc:  # noqa: BLE001 - the log is public: the class name only
+        log.exception("the app's data was not saved")
+        print(f"app-data: failed ({type(exc).__name__})")
+        return 1
+    print("app-data: " + " ".join(f"{k}={v}" for k, v in done.items()))
+    return 0 if done["status"] == "saved" else 1
 
 
 def _pattern_keys(bars, symbol: str) -> set:
@@ -823,7 +864,7 @@ def _tell_switched() -> None:
 
     if not (os.environ.get("TELEGRAM_OWNER_GROUP_ID") or "").strip():
         return
-    owner = notify.owner_from_environment()
+    owner = notify.tag(notify.owner_from_environment(), "lists")
     if owner is not None:
         owner.send("✅ הבוט עבר למקור המחירים החדש, אחרי השוואה טובה מול טריידינגוויו. "
                    "מעכשיו מנהלים את הרשימות כאן: כתבו רשימה, הוסף NVDA או הסר NVDA.")
@@ -1061,18 +1102,20 @@ def ci_list(settings) -> int:
     log is public and shows both. One status line, never a symbol."""
     import os
 
-    from tascreen import notify
+    from tascreen import appfeed, notify
     from tascreen.market import companies, lists
 
     chat = (os.environ.get("TELEGRAM_OWNER_GROUP_ID") or "").strip()
     token, remote = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip(), lists.remote_from_environment()
-    if not chat or not token or remote is None:
+    app = appfeed.from_environment()
+    if not (chat or app) or not token or remote is None:
         print("list: not set up")
         return 1
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
         text = str((event.get("inputs") or {}).get("text") or "")
-        bot = notify.Telegram(token, chat)
+        bot = notify.tag(notify.PrivateChat(token, chat, app=app) if chat else notify.AppOnly(token, app), "lists",
+                         push=False)          # the owner has just asked for it
         prices, _ = remote.read("main", "data/prices.json")
         if settings.prices.source == "tradingview" or (
                 settings.prices.source == "auto" and (prices or {}).get("active") != "market"):
@@ -1160,7 +1203,7 @@ def _flow_weekly(settings, store, target) -> str:
         return "no map"
     if snap.get("weekly_sent"):
         return "already sent"
-    group = notify.from_environment()
+    group = notify.tag(notify.from_environment(), "market")
     if group is None:
         return "no bot"
     previous = flow.read(store.root, (target - timedelta(days=7)).isoformat())
@@ -1194,7 +1237,7 @@ def _opportunities(settings, store, target, client=None) -> dict:
     snap = flow.read(store.root, target.isoformat())
     if snap is None or snap.get("day") != target.isoformat():
         return {"status": "no map"}
-    bot = notify.from_environment()
+    bot = notify.tag(notify.from_environment(), "opp")
     if bot is None:
         return {"status": "no bot"}
     skip = {key.partition("|")[0] for key in sent.get("live") or {}}
@@ -1250,7 +1293,7 @@ def _evening_alerts(settings, store, target) -> dict:
     close = session_bounds(target, settings.market.timezone)[1]
     if not complete and datetime.now(timezone.utc) < close + timedelta(hours=8):
         return {"status": "waiting for a complete update"}
-    bot = notify.from_environment()
+    bot = notify.tag(notify.from_environment(), "evening")
     if bot is None:
         return {"status": "telegram not configured"}
     live = _read_log_json(settings, "live_summary.json")         # the session's watch, if it ran
@@ -1349,7 +1392,7 @@ def _setups_list(settings, store, target, client=None, owner=None) -> dict:
             setups_coach.read_ledger(store.root), state, target.isoformat(),
             price_of=lambda s: _close_on(store, s, target), bars_of=store.read_bars))
         text = setups_list.message(state)
-        owner = owner or notify.owner_from_environment()
+        owner = owner or notify.tag(notify.owner_from_environment(), "lists")
         if text and owner is not None:
             owner.send(text, html=True)
         fallback = _fallback_analyses(settings, store, target, state)
@@ -1417,7 +1460,7 @@ def _private_sender():
     """Sends HTML to the owner's private chat, or None without a bot."""
     from tascreen import notify
 
-    owner = notify.owner_from_environment()
+    owner = notify.tag(notify.owner_from_environment(), "lists")
     return (lambda text: owner.send(text, html=True)) if owner is not None else None
 
 
@@ -1450,10 +1493,10 @@ def earnings_week(settings, force: bool = False) -> int:
 
     from tascreen import earnings_week as ew
     from tascreen.market import companies
-    from tascreen.notify import from_environment
+    from tascreen.notify import from_environment, tag
     from tascreen.store import Store
 
-    bot = from_environment()
+    bot = tag(from_environment(), "market")
     if bot is None:
         print("earnings-week: telegram not configured")
         return 0
@@ -1486,7 +1529,7 @@ def digest(settings, force: bool = False, trial: bool = False) -> int:
     from tascreen.digest_render import to_png
     from tascreen.llm import ClaudeCodeLLM
 
-    bot = notify.from_environment()
+    bot = notify.tag(notify.from_environment(), "market")
     if bot is None:
         print("digest: status=telegram not configured")
         return 0
@@ -1562,7 +1605,7 @@ def _followup(settings, store, target) -> dict:
     from tascreen.patterns.rules import load_rules
     from tascreen.tv.mcp_client import push_token_file
 
-    bot = notify.from_environment()
+    bot = notify.tag(notify.from_environment(), "followup")
     if bot is None:
         return {"status": "telegram not configured"}
     names = {key: rules.name_he for key, rules in load_rules().chart.items()}
@@ -1586,7 +1629,7 @@ def _weekly_summary(settings, store, target) -> dict:
         return {"status": "already sent"}
     if not alerts.read_sent(store, target).get("evening"):
         return {"status": "waiting for the evening report"}
-    bot = notify.from_environment()
+    bot = notify.tag(notify.from_environment(), "followup")
     if bot is None:
         return {"status": "telegram not configured"}
     items = followup.followed(store, target)
@@ -1631,7 +1674,7 @@ def research_dry(settings) -> int:
     verge = [{**v, "hit_rate": rates.get(v["pattern"])}
              for v in alerts.on_the_verge(view, settings.alerts.watch_pct, skip)]
     result = _research_runner(settings, store, view)(breakouts, verge)
-    bot = notify.from_environment()
+    bot = notify.tag(notify.from_environment(), "evening")
     if bot is not None and result["status"] in ("picked", "none"):
         for message in research.report_messages(view.day, result):
             bot.send("🧪 ניסיון של צוות המחקר (לא נשמר)\n\n" + message, html=True)
@@ -1684,7 +1727,7 @@ def ci_live(settings, max_minutes: float) -> int:
         (settings.log_dir / "live_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
         return code
 
-    bot = notify.from_environment()
+    bot = notify.tag(notify.from_environment(), "live")
     if bot is None or not cfg.enabled:
         return finish("telegram not configured" if bot is None else "alerts are off", 1 if bot is None else 0)
     after = settings.live.after_close_minutes
@@ -1713,7 +1756,7 @@ def ci_live(settings, max_minutes: float) -> int:
     holdings = _holdings(settings, store, client, day)      # priced every pass
     near = near + [s for s in holdings if s not in near]
     far = [s for s in far if s not in holdings]
-    owner = notify.owner_from_environment() or bot
+    owner = notify.tag(notify.owner_from_environment(), "lists") or bot
     summary.update(watched=len(near) + len(far), watched_near=len(near), watched_far=len(far),
                    holdings=len(holdings), holding_alerts=0, data_delay_min=None)
     if not near and not far:
@@ -1857,7 +1900,7 @@ def _setups_coach(settings, store, target) -> dict:
     weekly = target.weekday() == 4                  # Friday's session: the week's note
     text = setups_coach.message(result, user["left_today"], weekly=weekly, on_list=len(state.get("entries") or []),
                                 record=user["record"])          # every trading day (owner, 2026-10-06)
-    owner = notify.owner_from_environment()
+    owner = notify.tag(notify.owner_from_environment(), "lists")
     if text and owner is not None:
         owner.send(text, html=True)
     return {**out, "status": "done", "left_today": len(user["left_today"]), "lessons": len(result["keep"]) + len(result["improve"]),
@@ -2118,7 +2161,7 @@ def _session_move(settings, client, bot, store, day, sent, history, summary) -> 
     (tascreen/explain.py move_due). Failures only skip this pass."""
     from datetime import datetime, timezone
 
-    from tascreen import alerts, explain
+    from tascreen import alerts, explain, notify
 
     cfg = settings.explain
     try:
@@ -2138,7 +2181,8 @@ def _session_move(settings, client, bot, store, day, sent, history, summary) -> 
     if reason is None:
         return
     why = _explain(settings, "session", indexes, [], now)
-    bot.send(explain.move_message(indexes, why), html=True)
+    notify.tag(bot, "market").send(explain.move_message(indexes, why), html=True)
+    notify.tag(bot, "live")
     done.append({"at": now.isoformat(timespec="seconds"), "reason": reason,
                  "moves": explain.moves(indexes, premarket=False)})
     alerts.write_sent(store, day, sent)
@@ -2364,7 +2408,7 @@ def ci_premarket(settings) -> int:
     from tascreen.web.data import ScanRepository
 
     cfg, tz = settings.alerts, settings.market.timezone
-    bot = notify.from_environment()
+    bot = notify.tag(notify.from_environment(), "market")
     if bot is None or not cfg.enabled or not cfg.premarket:
         print("premarket: status=" + ("telegram not configured" if bot is None else "off"))
         return 0
@@ -2561,9 +2605,9 @@ def deck_teaser(site: str, trial: bool = False) -> int:
     import json
 
     from tascreen import deck
-    from tascreen.notify import from_environment
+    from tascreen.notify import from_environment, tag
 
-    bot = None if trial else from_environment()
+    bot = None if trial else tag(from_environment(), "market")
     if bot is None and not trial:
         print("deck-teaser: status=not_configured")
         return 1
@@ -2714,7 +2758,6 @@ def ci_analyze(settings, text: str, archive: str, daily_limit: int, reply_to: st
     """GitHub Actions (analyst.yml): one requested analysis, answered in the chat it was
     asked in (the owner's private chat or group; anything else: where the bot sends). The
     log is public: this prints one status line; the details go to the private log."""
-    import os
 
     from tascreen import notify
     from tascreen.analyst.request import company_name, handle_request
@@ -2724,10 +2767,7 @@ def ci_analyze(settings, text: str, archive: str, daily_limit: int, reply_to: st
     if bot is None:
         print("analysis: telegram is not configured")
         return 1
-    known = {(os.environ.get(name) or "").strip() for name in
-             ("TELEGRAM_CHAT_ID", "TELEGRAM_GROUP_ID", "TELEGRAM_OWNER_GROUP_ID")} - {""}
-    if reply_to.strip() in known:
-        bot.chat_id = reply_to.strip()
+    bot = notify.answering(bot, reply_to)
     store = Store(settings.data_dir)
     try:
         status = handle_request(text, bars_dir=store.bars_dir, archive=Path(archive),
@@ -2757,10 +2797,7 @@ def ci_ask(settings, question: str, daily_limit: int, reply_to: str = "", messag
     if bot is None:
         print("ask: telegram is not configured")
         return 1
-    known = {(os.environ.get(name) or "").strip() for name in
-             ("TELEGRAM_CHAT_ID", "TELEGRAM_GROUP_ID", "TELEGRAM_OWNER_GROUP_ID")} - {""}
-    if reply_to.strip() in known:
-        bot.chat_id = reply_to.strip()
+    bot = notify.answering(bot, reply_to)
     reply = int(message_id) if message_id.strip().isdigit() else None
     cfg, now = settings.explain, datetime.now(timezone.utc)
     try:
@@ -2838,13 +2875,13 @@ def xnews_pass(settings) -> int:
 
     from tascreen import xnews
     from tascreen.llm import ClaudeCodeLLM
-    from tascreen.notify import from_environment
+    from tascreen.notify import from_environment, tag
 
     cfg = settings.xnews
     if not cfg.enabled:
         print("xnews: disabled in config.yaml")
         return 0
-    bot = from_environment()
+    bot = tag(from_environment(), "news")
     if bot is None:
         raise ConfigError("no Telegram bot: run `run.py --setup-telegram` (or set TELEGRAM_BOT_TOKEN/_CHAT_ID)")
     now, state_path = datetime.now(timezone.utc), settings.data_dir / "xnews" / "state.json"
@@ -2912,6 +2949,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = with_feed(settings)
 
     commands = (
+        (args.app_data, lambda: app_data(settings)),
         (args.ci_list, lambda: ci_list(settings)),
         (args.prices_check, lambda: prices_check(settings)),
         (args.switch_now, lambda: switch_now(settings)),

@@ -4,7 +4,8 @@ A Hebrew Telegram bot that screens US stocks above a $5B market cap (was $1B unt
 2026-09-28) and an average volume of 1M shares a day (2026-10-05, `universe.min_avg_volume`; over
 30 sessions since 2026-12-23, it was 10, `universe.avg_volume_days`:
 the scan, reports, live crossings, pre-market movers and the setups list) by technical
-analysis (the website was removed on 2026-09-27: the owner uses Telegram only). It looks at:
+analysis (the website was removed on 2026-09-27; since 2026-12-27 there is an app for the owner
+alone, beside Telegram: "The app" below). It looks at:
 
 - chart patterns, following Bulkowski's *Encyclopedia of Chart Patterns*;
 - candlestick patterns, following Bulkowski's *Encyclopedia of Candlestick Charts*;
@@ -72,7 +73,9 @@ git push origin HEAD:main                             # ...first to a branch, an
 .venv\Scripts\python.exe run.py --check-bars          # bars vs trading calendar -> logs/bars_audit.json
 .venv\Scripts\python.exe run.py --scan                # indicators + patterns -> data/scans/<session>/ (~3 min)
 .venv\Scripts\python.exe run.py --scan-symbol NASDAQ:NVDA   # one symbol's detections with checklists
-.venv\Scripts\python.exe run.py --export-webhook DIR  # what Vercel serves: the bot's webhook only
+.venv\Scripts\python.exe run.py --export-webhook DIR  # what Vercel serves: the webhook and the app
+.venv\Scripts\python.exe run.py --app-data           # the night's data into the app's branch (runners only: APP_FEED=1)
+python tests/app_dev/seed.py DIR && node tests/app_dev/server.js DIR   # the app on a computer, made-up data
 .venv\Scripts\python.exe run.py --outcomes           # breakout ledger from the saved scans (also after every scan)
 .venv\Scripts\python.exe run.py --outcomes --rebuild # rebuild it from the saved scans (+ backfill) made with the current rules
 .venv\Scripts\python.exe run.py --backfill-outcomes [--limit N]  # past breakouts, no look-ahead (~1.5 h, resumable)
@@ -126,13 +129,13 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   `tascreen/market_hours.py`.
 - Config is in `config.yaml`. Unknown sections and keys are rejected.
 - What is left of `tascreen/web/`: `data.py` (the newest scan as a view, read by the
-  alerts), `labels.py` (sector names) and the bot's webhook (`vercel/telegram.js`, deployed
-  alone by `export.py`). A ticker in a message links to its chart on Yahoo Finance
+  alerts), `labels.py` (sector names), the bot's webhook (`vercel/telegram.js`) and the app
+  (`app/`, `vercel/app.js`), deployed together by `export.py`. A ticker in a message links to its chart on Yahoo Finance
   (`alerts._link`).
 
 ## How it runs (details per subsystem: docs/NOTES.md)
 
-- Hosting: GitHub Actions + Vercel (only the bot's webhook, ta-screener.vercel.app/api/telegram/);
+- Hosting: GitHub Actions + Vercel (the bot's webhook, ta-screener.vercel.app/api/telegram/, and the app);
   the home PC runs
   nothing. Workflows share the concurrency group `state` (a newer queued run cancels a
   pending one):
@@ -192,6 +195,21 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
 - `claude -p` refuses to run inside Claude Code (CLAUDECODE=1): never bypass it. Model work
   runs in the workflows (analyst.yml, eval.yml) or in the owner's normal terminal.
 - Tests never reach the real bot: `tests/conftest.py` clears the Telegram/GitHub keys.
+
+## The app (owner, 2026-12-27; details: docs/NOTES.md)
+
+- An installable web app (PWA) in Hebrew at ta-screener.vercel.app: today, alerts, the lists, news, a
+  stock, settings, phone notifications. For the owner ALONE (it shows his lists). Telegram goes on as before.
+- Every message Telegram takes is mirrored (`notify.Telegram._mirror` -> `appfeed.Feed`) to the branch
+  `app` of the private state repository; `notify.tag(bot, topic)` says which kind it is: tag a new
+  sender, or its messages show as "system". The night's data: `appdata.py`, at the end of the nightly.
+  Neither ever fails a run. `APP_FEED=1` in a workflow turns it on.
+- `web/vercel/app.js` serves it (`_app/auth.js`, `push.js`, `store.js`). Signing in: the owner writes
+  "אפליקציה" to the bot in his own group or private chat and gets a code for 10 minutes. No secret of
+  its own: keys are made of the bot's token. Vercel holds STATE_REPO_TOKEN for it.
+- A request from the app uses chat "app": its answer goes to the app and to no Telegram chat.
+- `web/app/` is plain modules, no build step. Nothing from the network becomes markup (`text.js` is the
+  whitelist), no inline script or style (the CSP in `export.py`), no other site but the news pictures' host.
 
 ## Current work (history: docs/HISTORY.md)
 

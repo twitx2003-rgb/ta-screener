@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - "tascreen/web/vercel/**"
+      - "tascreen/web/app/**"
       - "tascreen/web/export.py"
       - ".github/workflows/webhook.yml"
   workflow_dispatch:
@@ -48,6 +49,7 @@ jobs:
           TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
           TELEGRAM_OWNER_GROUP_ID: ${{ secrets.TELEGRAM_OWNER_GROUP_ID }}
           GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
+          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}    # the owner's app reads its data
         run: |
           site="$RUNNER_TEMP/ta-screener"
           python run.py --export-webhook "$site" > /dev/null || { echo "export failed"; exit 1; }
@@ -56,7 +58,7 @@ jobs:
           npx --yes "$VERCEL_CLI" deploy --prod --yes --token "$VERCEL_TOKEN" \
               -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" -e TELEGRAM_CHAT_ID="$TELEGRAM_CHAT_ID" \
               -e TELEGRAM_GROUP_ID="$TELEGRAM_GROUP_ID" -e TELEGRAM_OWNER_GROUP_ID="$TELEGRAM_OWNER_GROUP_ID" \
-              -e GH_DISPATCH_TOKEN="$GH_DISPATCH_TOKEN" > /dev/null 2> "$RUNNER_TEMP/deploy.txt"
+              -e GH_DISPATCH_TOKEN="$GH_DISPATCH_TOKEN" -e STATE_REPO_TOKEN="$STATE_REPO_TOKEN" > /dev/null 2> "$RUNNER_TEMP/deploy.txt"
           code=$?
           echo "deploy exit $code"
           if [ "$code" -ne 0 ]; then grep -i "error" "$RUNNER_TEMP/deploy.txt" | head -n 3; fi

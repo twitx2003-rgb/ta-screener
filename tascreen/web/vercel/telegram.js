@@ -13,6 +13,7 @@
 // environment (vercel deploy -e ...), which webhook.yml and run.yml fill from the secrets.
 "use strict";
 const crypto = require("crypto");
+const appAuth = require("./_app/auth.js");
 
 const SYMBOL = /^\$?(?:[A-Za-z]{2,8}:)?[A-Za-z][A-Za-z0-9.\-]{0,9}$/;
 const WORKFLOWS = "https://api.github.com/repos/twitx2003-rgb/ta-screener/actions/workflows/";
@@ -26,6 +27,10 @@ const GROUP_HELP = "כדי לקבל ניתוח טכני של מניה, כתבו 
 const LIST = /^(?:\/?(?:רשימה|הרשימה|הרשימות|רשימות|lists?)\s*[?!.]*$|\/?(?:הוסף|תוסיף|להוסיף|הסר|תסיר|להסיר|מחק|תמחק|add|remove|delete)\s+\S|[+-]\s*\$?[A-Za-z])/i;
 // The owner writes "מספר" in a new group with the bot: the number TELEGRAM_OWNER_GROUP_ID needs.
 const NUMBER = /^\/?(?:מספר|id)$/i;
+// The owner's app (2026-12-27): the code that opens it. Only to the owner, only in his own group or
+// his private chat; not the English word, which is a ticker.
+const APP = /^\/?(?:ה?אפליקציה|כניסה|קוד)[\s!.]*$/;
+const SITE = "https://ta-screener.vercel.app/";
 const OWN_HELP = "כאן מנהלים את הרשימות שלך: רשימה, הוסף NVDA, הסר NVDA. " +
   "אפשר גם לשלוח סימול לניתוח, או שאלה על השוק עם סימן שאלה.";
 // A market question (owner, 2026-12-10: "I asked in the group why the market is falling and
@@ -67,11 +72,11 @@ function same(a, b) {
   return x.length > 0 && x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-async function say(token, chat, text) {
+async function say(token, chat, text, more = {}) {
   await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: "POST",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({chat_id: chat, text}),
+    body: JSON.stringify({chat_id: chat, text, ...more}),
   });
 }
 
@@ -111,6 +116,12 @@ async function handle(req, env) {
   // "$NVDA", "$ NVDA", or the Hebrew keyboard's currency key: the shekel sign
   let asked = text.replace(/^[$₪]\s*/, "");
   let quiet = "";                       // "true": an unknown symbol gets no answer
+  if (String(from.id) === owner && APP.test(text) && (chat === owner || (mine && chat === mine))) {
+    const code = appAuth.code(token, Date.now());
+    await say(token, chat, `📱 הקוד לאפליקציה (לחיצה מעתיקה):\n<code>${code}</code>\n\nפותחים את ${SITE} ומדביקים. ` +
+      "הקוד טוב ל-10 דקות לפחות. לא להעביר אותו לאף אחד.", {parse_mode: "HTML"});
+    return "app code";
+  }
   if (mine && chat === mine) {
     // the owner's own group (only he and the bot): his lists, and what the big group may ask
     if (from.is_bot) return "own group: a bot";

@@ -3,6 +3,7 @@ GitHub and Telegram endpoints, and the Python side that points the bot at it."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -69,6 +70,9 @@ async function run(name, req, e = env) { calls = []; return {name, outcome: awai
   for (const [name, text] of [["show", "רשימה"], ["add", "הוסף NVDA"], ["plus", "+nvda"], ["remove", "הסר AMD"],
                               ["own ticker", "NVDA"], ["own question", "מה קורה?"], ["own talk", "בוקר טוב לכולם"]])
     out.push(await run("mine " + name, {method: "POST", headers: good, body: update(text, -77, 42)}));
+  // the app's code: to the owner, where only the owner reads
+  for (const [name, chat, from] of [["own group", -77, 42], ["private chat", 42, 42], ["big group", -555, 42], ["stranger in the own group", -77, 7]])
+    out.push(await run("app code, " + name, {method: "POST", headers: good, body: update("אפליקציה", chat, from)}));
   out.push(await run("list words in the big group", {method: "POST", headers: good, body: update("הוסף NVDA", -555, 7)}));
   out.push(await run("number", {method: "POST", headers: good, body: update("מספר", -88, 42)}));
   out.push(await run("number, a stranger", {method: "POST", headers: good, body: update("מספר", -88, 7)}));
@@ -132,6 +136,13 @@ def test_the_webhook_answers_only_the_owner_and_only_symbols(tmp_path):
                                     "dispatch": True}
     assert by["status"]["empty"] == {"ok": True, "bot": False, "owner": False, "group": False, "mine": False,
                                      "dispatch": False}
+    # the app's code (2026-12-27): only to the owner, only where nobody else reads
+    for where, chat in (("own group", "-77"), ("private chat", "42")):
+        answer = by["app code, " + where]
+        assert answer["outcome"] == "app code" and [c["body"]["chat_id"] for c in answer["calls"]] == [chat]
+        assert re.search(r"<code>[0-9A-Z]{5}-[0-9A-Z]{5}</code>", answer["calls"][0]["body"]["text"])
+    for where in ("big group", "stranger in the own group"):
+        assert "<code>" not in json.dumps(by["app code, " + where])
     # the owner's group: any member; the answer goes to the group
     asked, seen = by["member asks"]["calls"]
     assert by["member asks"]["outcome"] == "started"
