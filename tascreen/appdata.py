@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import math
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from typing import Any, Callable
@@ -27,6 +28,7 @@ from . import appfeed, flow, followup, setups_list
 from .analyst import load_rules, writer
 from .analyst.chart import render
 from .analyst.facts import analyse
+from .errors import ProviderError
 from .market_hours import next_sessions, session_bounds
 from .store import Store
 from .web.data import ScanView
@@ -187,6 +189,44 @@ def analyses(store: Store, view: ScanView, symbols: list[str], to_png: Callable[
                 files[text["image"]] = png
             out[ticker] = text
     return out, files
+
+
+BATCH, PAUSE_S = 50, 60.0        # GitHub refuses many new files at once (240 charts, 2026-12-27)
+
+
+def save_analyses(branch: appfeed.Branch, found: dict[str, dict[str, Any]], pictures: dict[str, bytes],
+                  sleep: Callable[[float], None] = time.sleep) -> int:
+    """The analyses onto the app's branch, some at a time with a pause between them, so a refusal
+    costs the last ones alone; a chart that is there already is not sent again. When all are
+    saved, the analyses of stocks on no list any more go. Returns how many charts were sent."""
+    have = {x.get("image") for x in (branch.read("analyses.json", branch.head()) or {}).values()}
+    new = {p: data for p, data in pictures.items() if p not in have}
+    due, sent = [t for t, x in found.items() if x.get("image") in new], 0
+    ready = {t: x for t, x in found.items() if x.get("image") not in new}
+
+    def write(files: dict[str, bytes], only: bool) -> None:
+        now = dict(ready)
+        dump = lambda all_: json.dumps(all_, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()  # noqa: E731
+        for wait in (PAUSE_S, 2 * PAUSE_S, None):
+            try:
+                return branch.write(files, lambda head: {"analyses.json": dump(
+                    now if only else {**(branch.read("analyses.json", head) or {}), **now})})
+            except ProviderError:
+                if wait is None:
+                    raise
+                sleep(wait)
+
+    for start in range(0, len(due), BATCH):
+        if start:
+            sleep(PAUSE_S)
+        some = due[start:start + BATCH]
+        ready.update({t: found[t] for t in some})
+        files = {found[t]["image"]: new[found[t]["image"]] for t in some}
+        write(files, only=start + BATCH >= len(due))
+        sent += len(files)
+    if not due:
+        write({}, only=True)
+    return sent
 
 
 def _group(g: dict[str, Any]) -> dict[str, Any]:

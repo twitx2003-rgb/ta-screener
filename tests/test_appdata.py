@@ -104,3 +104,37 @@ def test_an_added_stock_gets_its_analysis_at_once(tmp_path, monkeypatch, capsys)
     assert found["TINY"]["stock"]["name"] == "Tiny Works" and len(found["TINY"]["stock"]["closes"]) > 100     # its screen too
     out = capsys.readouterr().out
     assert "added: 2 analyses=1 charts=1" in out and "TINY" not in out                                       # the log is public
+
+
+def test_the_analyses_are_saved_some_at_a_time():
+    import pytest
+
+    from tascreen.errors import ProviderError
+
+    waits, sizes, refuse = [], [], [2]
+
+    class Branch:
+        now = {"T0": {"image": "img/0.png"}, "GONE": {"day": "x"}}
+
+        def head(self):
+            return "head"
+
+        def read(self, path, at):
+            return self.now
+
+        def write(self, files, change):
+            if len(sizes) == 1 and refuse[0]:                  # GitHub had enough for a while
+                refuse[0] -= 1
+                raise ProviderError("the app's branch: GitHub 403")
+            sizes.append(len(files))
+            self.now = json.loads(change("head")["analyses.json"])
+
+    branch, found = Branch(), {f"T{i}": {"image": f"img/{i}.png"} for i in range(120)}
+    found["BARE"] = {"day": "x"}
+    pictures = {x["image"]: b"png" for x in found.values() if "image" in x}
+    assert appdata.save_analyses(branch, found, pictures, waits.append) == 119          # one was there already
+    assert sizes == [50, 50, 19] and waits == [60, 60, 120, 60] and branch.now == found  # GONE left at the end
+    sizes[:], refuse[0], branch.now = [], 9, {"GONE": {"day": "x"}}
+    with pytest.raises(ProviderError):
+        appdata.save_analyses(branch, found, pictures, waits.append)
+    assert len(branch.now) == 52 and "T0" in branch.now                                  # what was saved stays

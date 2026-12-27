@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import sys
 import time
 from pathlib import Path
@@ -825,9 +826,8 @@ def _app_analyses(settings, store, view, feed, files: dict) -> dict:
     before = feed.branch.read("analyses.json", feed.branch.head()) or {}
     names = {x["stock"]["symbol"]: x["stock"].get("name") or "" for x in before.values() if x.get("stock")}
     found, pictures = appdata.analyses(store, view, wanted, alerts.default_png, names=names)
-    text = json.dumps(found, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
-    feed.branch.write({**pictures, "analyses.json": text})
-    return {"analyses": len(found), "analysis_charts": len(pictures)}
+    sent = appdata.save_analyses(feed.branch, found, pictures)
+    return {"analyses": len(found), "analysis_charts": len(pictures), "charts_sent": sent}
 
 
 def _app_data(settings, store, logos: int = 150) -> dict:
@@ -856,7 +856,8 @@ def _app_data(settings, store, logos: int = 150) -> dict:
             done.update(extra())
         except Exception as exc:  # noqa: BLE001 - the night's data is saved; these may wait
             log.exception("the app's %s were not saved", name)
-            done[name] = f"failed:{type(exc).__name__}"
+            status = re.search(r"GitHub \d{3}", str(exc))
+            done[name] = f"failed:{type(exc).__name__}" + (f":{status[0][-3:]}" if status else "")
     return done
 
 
