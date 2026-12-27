@@ -15,9 +15,8 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: lists              # one edit at a time; never waits for the runs that use the state
-  cancel-in-progress: false
+# No concurrency group: of two runs waiting in one, GitHub cancels the older, and its stock is lost
+# (2026-12-27). Edits that meet are sorted out by the file's version (run.py, ci_list).
 
 jobs:
   answer:

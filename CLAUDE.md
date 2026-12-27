@@ -208,6 +208,10 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   "אפליקציה" to the bot in his own group or private chat and gets a code for 10 minutes. No secret of
   its own: keys are made of the bot's token. Vercel holds STATE_REPO_TOKEN for it.
 - A request from the app uses chat "app": its answer goes to the app and to no Telegram chat.
+- Since 2026-12-27 (owner): the screens answer from what the phone keeps and refresh behind (`js/api.js`); the
+  news desk's picks of importance 3 up reach the app even when the group did not get them (`Feed.fill`); company
+  logos (`market/logos.py`, Finnhub, 150 a night); and every stock on the bot's list and the owner's lists has its
+  analysis at a tap (`appdata.analyses`: `writer.plain`, the program's own words, no model, so no tokens).
 - `web/app/` is plain modules, no build step. Nothing from the network becomes markup (`text.js` is the
   whitelist), no inline script or style (the CSP in `export.py`), no other site but the news pictures' host.
 
@@ -324,6 +328,12 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   night without one says so in a line. Three patterns whose stocks did worse than the average stock
   are not sent anywhere (`alerts.skip_patterns`, the same in `setups_list.exclude_patterns`); the
   scan and the ledger go on following them.
+- Exactly at the breakout line (owner, 2026-12-27: "not too stretched; bring them exactly at the breakout
+  line"): the evening research, the live alerts, the pre-market crossings and the list take a stock from
+  `alerts.verge_pct` (2%) under its line to `alerts.max_above_pct` (2%) over it (`alerts.ran_away`), and none
+  that is over `flow.opp_max_over_50_atr` ATRs above its 50-day (`run._at_the_line`; the map's `stretched`). The
+  list has a kind "line" for the ones waiting under their line (`broke` false: no exit until a close over it), and
+  an entry `setups_list.leave_above_pct` (5%) over its line leaves. List VERSION 7. Not studied on history.
 - Follow-up (owner, 2026-12-22, `tascreen/followup.py`): every evening, in the group, the stocks
   that closed under the exit their message named or reached their target (each once; a stock sent
   again is held to its newest levels), and after the week's last session a summary of what

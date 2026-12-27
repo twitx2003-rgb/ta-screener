@@ -70,7 +70,8 @@ const phone = (host, n = 1) => { const e = crypto.createECDH("prime256v1"); e.ge
   out.feed = (await ask("GET", "feed", {q: {day: "2026-12-29", count: "99"}}))[1].items.map((i) => i.id);
   out.paths = [];
   for (const path of ["devices.json", "settings.json", "../x", "stocks/N.json/../../devices.json", "stocks/N.json"]) out.paths.push((await ask("GET", "file", {q: {path}}))[0]);
-  for (const path of ["devices.json", "img/2026-12-29/../../devices.json", "img/2026-12-29/0123456789abcdef.png"]) out.paths.push((await ask("GET", "image", {q: {path}}))[0]);
+  for (const path of ["devices.json", "img/2026-12-29/../../devices.json", "img/2026-12-29/0123456789abcdef.png", "logos/0123456789abcdef.png", "logos/../devices.json"]) out.paths.push((await ask("GET", "image", {q: {path}}))[0]);
+  files["app:logos/0123456789abcdef.png"] = "png"; out.logo = (await ask("GET", "image", {q: {path: "logos/0123456789abcdef.png"}}))[0];
   files["main:data/lists.json"] = JSON.stringify({lists: [{name: "a", symbols: ["X:Y"], more: 1}]});
   out.lists = (await ask("GET", "lists"))[1];
   for (const [op, b] of [["analyse", {symbol: "nvda"}], ["analyse", {symbol: "NV; rm"}], ["ask", {question: "  why is\nit up? "}], ["ask", {question: "x"}], ["list", {what: "add", symbol: "BRK.B"}], ["list", {what: "drop", symbol: "AMD"}], ["constructor", {}]])
@@ -131,7 +132,7 @@ def test_nobody_without_the_cookie_gets_anything(result):
 
 def test_what_may_be_read(result):
     assert result["feed"] == [2, 1, 0]
-    assert result["paths"] == [400, 400, 400, 400, 200, 404, 404, 404]
+    assert result["paths"] == [400, 400, 400, 400, 200, 404, 404, 404, 404, 404] and result["logo"] == 200
     assert result["lists"] == {"lists": [{"name": "a", "symbols": ["X:Y"]}]}
 
 

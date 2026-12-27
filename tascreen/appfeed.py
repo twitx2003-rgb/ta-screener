@@ -241,6 +241,33 @@ class Feed:
                 log.warning("no notification to the phone: %s", type(exc).__name__)
         return new
 
+    def fill(self, stories: list[dict[str, Any]]) -> int:
+        """Stories ({"at", "html", "url"}: xnews.for_app) the app does not have, each into its own
+        day, silent. A story it has is known by its post's address. Returns how many were new."""
+        added: dict[str, dict] = {}
+
+        def change(head: str | None) -> dict[str, bytes]:
+            added.clear()
+            made = [(s["url"], item("news", s["html"], [], s["at"], is_html=True, private=False, push=False)) for s in stories]
+            days = {f"{s['at'].astimezone(HOME):%Y-%m-%d}" for s in stories}
+            have = {day: self.branch.read(f"feed/{day}.json", head) or [] for day in days}
+            told = "\n".join(x["html"] for items in have.values() for x in items)
+            for url, new in made:
+                if html.escape(url, quote=True) not in told:
+                    added[new["id"]] = new
+            out = {}
+            for day, items in have.items():
+                mine = [x for x in added.values() if x["id"].startswith(day.replace("-", ""))]
+                if mine:
+                    out[f"feed/{day}.json"] = json.dumps(sorted([*items, *mine], key=lambda x: x["at"]), ensure_ascii=False,
+                                                         separators=(",", ":")).encode()
+            return out
+
+        if not stories or not change(self.branch.head()):
+            return 0
+        self.branch.write({}, change)
+        return len(added)
+
     def _notify(self, new: dict) -> None:
         title, body = headline(new["html"])
         payload = json.dumps({"id": new["id"], "kind": new["kind"], "level": new.get("level", 2),

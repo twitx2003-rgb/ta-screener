@@ -108,12 +108,20 @@ def _finite(x: Any) -> bool:
         return False
 
 
-def bullish_breakouts(view: ScanView, bars_of: Callable[[str], pd.DataFrame | None],
-                      rates: dict[str, float], days: int = 1, skip: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+def ran_away(price: Any, line: Any, max_above_pct: float | None) -> bool:
+    """Whether a price is already more than `max_above_pct` over its breakout line (owner,
+    2026-12-27: "exactly at the breakout line, not stretched"). Without a line or a limit: no."""
+    return (max_above_pct is not None and _finite(price) and _finite(line) and float(line) > 0
+            and float(price) > float(line) * (1 + max_above_pct / 100))
+
+
+def bullish_breakouts(view: ScanView, bars_of: Callable[[str], pd.DataFrame | None], rates: dict[str, float],
+                      days: int = 1, skip: tuple[str, ...] = (), max_above_pct: float | None = None) -> list[dict[str, Any]]:
     """The confirmed bullish chart-pattern breakouts of the last `days` sessions (1 = the
     scan's session only), strongest first, but the `skip` patterns. An older one counts only
     while the session's close is still above its breakout price (owner, 2026-09-30: a weak week
-    left one breakout a day); `sessions_ago` says how old it is."""
+    left one breakout a day); `sessions_ago` says how old it is. None that closed more than
+    `max_above_pct` over its line."""
     d = view.detections
     rows = d.loc[(d["family"] == "chart") & (d["status"] == "breakout") & (d["direction"] == "bullish")
                  & ~d["pattern"].isin(skip)]
@@ -126,6 +134,8 @@ def bullish_breakouts(view: ScanView, bars_of: Callable[[str], pd.DataFrame | No
         if ago and not (_finite(stock.get("close")) and _finite(row["breakout_price"])
                         and float(stock["close"]) > float(row["breakout_price"])):
             continue                            # an older breakout that fell back below its line
+        if ran_away(stock.get("close"), row["breakout_price"], max_above_pct):
+            continue
         record = detection_record(row)
         out.append({"symbol": row["symbol"], "pattern": row["pattern"], "name": row["name_he"],
                     "breakout": row["breakout_price"], "target": row["target"],
@@ -313,7 +323,7 @@ def evening_report(store: Store, view: ScanView, cfg: AlertsSettings, *, bot: An
     if sent.get("evening"):
         return {"status": "already sent"}
     breakouts = bullish_breakouts(view, store.read_bars, hit_rates(store.read_ledger(), min_cases),
-                                  skip=cfg.skip_patterns)
+                                  skip=cfg.skip_patterns, max_above_pct=cfg.max_above_pct)
     verge = on_the_verge(view, cfg.verge_pct, cfg.skip_patterns)
     chosen = [b["symbol"] for b in breakouts[:cfg.top_analyses]] if can_dispatch else []
     summary = view.summary or {}
@@ -484,11 +494,13 @@ async def fetch_live_prices(session: Any, symbols: list[str], session_day: date,
 
 def live_crossings(view: ScanView, prices: dict[str, float], session_day: date,
                    already: dict[str, Any], *, patterns: set[str] | None = None,
-                   min_above_pct: float = 0.0, per_pattern: int | None = None) -> list[dict[str, Any]]:
+                   min_above_pct: float = 0.0, per_pattern: int | None = None,
+                   max_above_pct: float | None = None) -> list[dict[str, Any]]:
     """Forming patterns whose breakout line the live price is above, not sent yet today.
     Only `patterns` (None: all); the price at least `min_above_pct` above the line (a touch
     is not a breakout: it is looked at again next pass); at most `per_pattern` of one
-    pattern a session, counting `already` (variety), the farthest above the line first."""
+    pattern a session, counting `already` (variety), the farthest above the line first. One
+    already more than `max_above_pct` over its line is not sent; if it comes back to the line, it is."""
     found = crossings(view.stocks, view.detections, prices, session_day)
     found = found.loc[found["direction"] == "bullish"].reset_index(drop=True)
     found = found.loc[(found["price"] / found["level"]).sort_values(ascending=False, kind="stable").index]
@@ -499,7 +511,7 @@ def live_crossings(view: ScanView, prices: dict[str, float], session_day: date,
         key = f"{row.symbol}|{row.pattern}"
         if key in seen or (patterns is not None and row.pattern not in patterns):
             continue
-        if row.price < row.level * (1 + min_above_pct / 100):
+        if row.price < row.level * (1 + min_above_pct / 100) or ran_away(row.price, row.level, max_above_pct):
             continue
         if per_pattern is not None and per[row.pattern] >= per_pattern:
             continue
@@ -525,7 +537,7 @@ def watch_started_message(near: int, far: int, cfg: AlertsSettings) -> str:
             f"(כל {count_he(cfg.live_interval_minutes, 'דקה', 'דקות')}), "
             f"{count_he(far, 'אחת רחוקה', 'רחוקות')} יותר "
             f"(כל {count_he(cfg.live_interval_minutes * cfg.far_every, 'דקה', 'דקות')}).\n"
-            "תגיע הודעה רק כשמניה חוצה את קו הפריצה.")
+            f"תגיע הודעה רק כשמניה חוצה את קו הפריצה ועדיין קרובה אליו (עד {cfg.max_above_pct:g}% מעליו).")
 
 
 def live_message(found: list[dict[str, Any]], at: datetime, market_tz: str,

@@ -597,6 +597,27 @@ def write(analysis: Analysis, llm: LLM, *, rules: dict[str, Any] | None = None, 
             "generated_at": now().isoformat(timespec="seconds")}
 
 
+EVENT_LIGHTS = {"green": ("fresh_breakout", "retest_held", "zone_retest", "bounced", "new_high"),
+                "red": ("failed_pattern", "failed_breakout", "rejected", "new_low")}
+
+
+def plain(analysis: Analysis, *, rules: dict[str, Any] | None = None, name: str | None = None) -> dict[str, Any]:
+    """The analysis without a model (owner, 2026-12-27: every stock on the list has its analysis one
+    tap away): the same shape as `write`, the headline being the key event the program already picks
+    (view.key_event), then the support line, the levels and the two scenarios."""
+    rules, facts = rules or load_rules(), analysis.facts
+    value = lambda key: (facts.get(key) or {}).get("value")          # noqa: E731
+    parts = []
+    event = value("event") or value("position")
+    if event:
+        light = next((c for c, kinds in EVENT_LIGHTS.items() if value("event.kind") in kinds), "yellow")
+        cites = ["event"] if value("event") else ["position"]
+        parts.append({"part": "headline", "signal": light, "text": f"{event}.", "cites": cites, "title": PARTS["headline"]})
+    parts += [{**p, "title": PARTS[p["part"]]} for p in support_part(facts, rules) + levels_part(facts)]
+    return {"symbol": analysis.symbol, "name": name, "last_day": analysis.last_day,
+            "parts": parts + scenario_parts(facts), "close": value("close"), "change_1d_pct": value("change_1d_pct")}
+
+
 # ------------------------------------------------------------------ the message
 # One footer wherever an analysis or an alert appears (2026-09-30: three wordings in three
 # messages); tascreen/alerts.py is to use the same words.

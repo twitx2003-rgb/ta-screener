@@ -136,6 +136,10 @@ class Finnhub:
         return {"cap": cap, "industry": str(answer.get("finnhubIndustry") or ""),
                 "name": str(answer.get("name") or "")} if cap > 0 else None
 
+    def logo(self, ticker: str) -> str:
+        """The address of the company's logo, "" when Finnhub has none (funds, unknown stocks)."""
+        answer = self.http.json(self.PROFILE, {"symbol": ticker})
+        return str(answer.get("logo") or "").strip() if isinstance(answer, dict) else ""
 
     def reports(self, day: date) -> list[dict[str, str]]:
         """The companies that report on `day`: [{"ticker", "when"}], "bmo" before the open, "amc"

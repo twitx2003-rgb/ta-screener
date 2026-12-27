@@ -425,3 +425,53 @@ def test_settings_are_checked():
     with pytest.raises(ConfigError):
         SetupsListSettings(min_bounce_volume=0.1)
     assert SetupsListSettings(exclude_patterns=["rising_wedge"]).exclude_patterns == ("rising_wedge",)
+
+
+def _waiting(line=100.0, close_day=D[-1], **more):
+    verge = [{"symbol": "NYSE:AAA", "pattern": "flag", "name": "דגל", "line": line, "target": 120.0}]
+    return {**setups_list.line_setups(close_day, verge, None, lambda s: FLAT)["NYSE:AAA"], "symbol": "NYSE:AAA", "added": close_day, **more}
+
+
+def test_a_stock_under_its_breakout_line_waits_there():
+    verge = [{"symbol": s, "pattern": "flag", "name": "דגל", "line": 100.0, "target": None} for s in ("NYSE:AAA", "NYSE:BBB", "NYSE:AAA")]
+    assert set(setups_list.line_setups(D[-1], verge, {"NYSE:AAA"}, lambda s: FLAT)) == {"NYSE:AAA"}      # the filter's only, once
+    at = lambda close, e=None: setups_list.review([e or _waiting()], _view([_stock("NYSE:AAA", close)]), lambda s: FLAT,  # noqa: E731
+                                                  break_atr=0.5, keep_sessions=10, leave_above_pct=5.0)
+    kept, _ = at(98.2)                                   # under the line by more than the exit: it only waits
+    assert kept and kept[0]["broke"] is False
+    broke, _ = at(101.0)
+    assert broke[0]["broke"] is True
+    assert at(98.2, broke[0])[1][0]["reason"] == "fell_back"      # after a breakout the exit holds
+    assert at(94.0)[1][0]["reason"] == "away" and at(105.5)[1][0]["reason"] == "ran"
+
+
+def test_nothing_goes_in_far_over_its_line_and_the_open_leaves_a_waiting_one():
+    assert setups_list.near_line(_waiting(), 101.9, 2.0) and not setups_list.near_line(_waiting(), 102.1, 2.0)
+    assert setups_list.near_line({"level": "ma"}, 200.0, 2.0)
+    cfg = SetupsListSettings(min_size=0)
+    state = {"entries": [_waiting(atr=2.0)], "pool": []}
+    assert setups_list.open_review(state, {"NYSE:AAA": 98.2}, cfg, break_atr=0.5, day=D[-1])["entries"]
+    broke = {"entries": [_waiting(atr=2.0, broke=True)], "pool": []}
+    assert not setups_list.open_review(broke, {"NYSE:AAA": 98.2}, cfg, break_atr=0.5, day=D[-1])["entries"]
+
+
+def test_one_setup_a_stock_the_lines_first():
+    e = lambda kind, level="none", **more: {"kind": kind, "level": level, "strict": True, **more}  # noqa: E731
+    got = setups_list.merge_found({"A": e("retest", "line"), "B": e("ma20", "ma"), "C": e("ma20", "ma", strict=False), "D": e("ma20", "ma", strict=False)},
+                                  {"A": e("alert", "line"), "E": e("alert", "line"), "F": e("flow")},
+                                  {s: e("line", "line") for s in "ABE"}, {s: e("opp", "ma") for s in "CF"})
+    assert {s: x["kind"] for s, x in got.items()} == {"A": "retest", "B": "line", "C": "opp", "D": "ma20", "E": "alert", "F": "opp"}
+
+
+def test_a_stock_still_at_its_line_is_not_news_every_night():
+    cfg = SetupsListSettings(min_size=0)
+    tonight = {k: v for k, v in _waiting().items() if k not in ("symbol", "added")}
+    state = {"version": setups_list.VERSION, "entries": [_waiting(close_day=D[-3])]}
+    new = setups_list.refresh(state, {"NYSE:AAA": tonight}, _view([_stock("NYSE:AAA", 99.0)]), lambda s: FLAT, cfg, break_atr=0.5)
+    assert new["events"] == [] and new["entries"][0]["since"] == D[-3]
+
+
+def test_a_pick_stands_on_its_line():
+    picks = [{"day": D[-1], "symbol": "NYSE:AAA", "pattern": "flag", "kind": "verge", "line": 100.0}, {"day": D[-1], "symbol": "NYSE:OLD", "pattern": "flag", "kind": "verge"}]
+    got = setups_list.sent_setups(D[-1], picks=picks, live={}, leaders=[], allowed=None)
+    assert got["NYSE:AAA"]["watch"] == 100.0 and got["NYSE:AAA"]["broke"] is False and got["NYSE:OLD"]["level"] == "none"

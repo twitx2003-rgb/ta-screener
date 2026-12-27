@@ -11,3 +11,5 @@ requests>=2.31            # the daily deck's page (tascreen/deck.py)
 pytest>=8
 # The website (fastapi, jinja2) was removed on 2026-09-27. The MCP client tests run a
 # small starlette/uvicorn server; both come with mcp.
+pillow>=11               # the companies' logos in the owner's app (tascreen/market/logos.py)
+resvg-py>=0.6             # ...those that are SVG

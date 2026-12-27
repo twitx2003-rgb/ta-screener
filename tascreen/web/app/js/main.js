@@ -1,14 +1,14 @@
 // The frame: which screen the address names, the tabs, signing in, and keeping up to date.
-import {feed, net} from "./api.js";
-import {clock, el, icon} from "./dom.js";
+import {feed, file, forget, get, net, watch} from "./api.js";
+import {clock, dress, el, icon} from "./dom.js";
 import {device} from "./push.js";
 import * as views from "./views.js";
 
 const $ = (id) => document.getElementById(id), view = $("view");
 const TABS = [["today", "#/", "היום"], ["alerts", "#/alerts", "התראות"], ["list", "#/list", "הרשימה"], ["news", "#/news", "חדשות"], ["stock", "#/stock", "מניה"]];
 const TITLES = {today: "היום", alerts: "התראות", list: "הרשימה", news: "חדשות", stock: "מניה", item: "הודעה", settings: "הגדרות"};
-const LIVE = new Set(["today", "alerts", "news"]);     // the screens that follow the messages
-let shown = {}, turn = 0;
+const LIVE = new Set(["today", "alerts", "news", "list", "stock", "settings"]);     // drawn again when their data changed
+let shown = {}, turn = 0, drawn = "";
 const places = new Map();                              // address -> how far it was scrolled
 
 document.documentElement.dataset.theme = localStorage.getItem("theme") || "auto";
@@ -16,6 +16,13 @@ $("back").append(icon("back"));
 $("gear").append(icon("gear"));
 $("back").addEventListener("click", () => (shown.inside ? history.back() : (location.hash = "#/")));
 $("tabs").append(...TABS.map(([name, href, text]) => el("a", {href, "data-tab": name}, icon(name), el("span", {}, text))));
+// A tab answers the finger, not its lifting; the one that is open goes back to its top.
+$("tabs").addEventListener("pointerdown", (e) => {
+  const tab = e.target.closest("a");
+  if (!tab || e.button) return;
+  if (tab.getAttribute("href") === (location.hash || "#/")) scrollTo({top: 0, behavior: "smooth"}); else location.hash = tab.getAttribute("href");
+});
+document.addEventListener("touchstart", () => {}, {passive: true});      // iOS shows :active only then
 $("viewer").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 function where() {
@@ -30,7 +37,7 @@ function screen({name, id, query}) {
 }
 function frame(on) { $("bar").hidden = $("tabs").hidden = !on; document.body.classList.toggle("signed-out", !on); }
 function fresh() {
-  $("fresh").textContent = net.kept ? "בלי חיבור, עותק שמור" : net.at ? `עודכן ${clock(net.at)}` : "";
+  $("fresh").textContent = net.kept ? "בלי חיבור, עותק שמור" : net.at ? `עודכן ${clock(net.at)}` : "מתעדכן…";
   $("fresh").classList.toggle("old", net.kept);
 }
 
@@ -47,7 +54,7 @@ async function show(quiet = false) {
     for (const a of $("tabs").children) { if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     view.setAttribute("aria-busy", "true");
   }
-  const slow = quiet ? 0 : setTimeout(() => { if (mine === turn) view.replaceChildren(el("p", {class: "loading"}, "טוען…")); }, 250);
+  const slow = quiet ? 0 : setTimeout(() => { if (mine === turn) view.replaceChildren(el("p", {class: "loading"}, "טוען…")); }, 150);
   let next;
   try {
     next = await screen(to);
@@ -61,7 +68,11 @@ async function show(quiet = false) {
   }
   clearTimeout(slow);
   if (mine !== turn) return;
+  const strip = () => [...view.querySelectorAll(".filters, .indexes")], places_ = drawn === to.name ? strip().map((x) => x.scrollLeft) : [];
+  view.classList.toggle("still", quiet);                 // the same screen again does not play its entrance
   view.replaceChildren(next);
+  strip().forEach((x, i) => { if (places_[i]) x.scrollLeft = places_[i]; });
+  drawn = to.name;
   view.removeAttribute("aria-busy");
   fresh();
   if (!quiet) scrollTo(0, places.get(address) || 0);
@@ -70,13 +81,48 @@ async function show(quiet = false) {
 function signIn() {
   frame(false);
   view.removeAttribute("aria-busy");
-  view.replaceChildren(views.login(() => { shown = {}; show(); }));
+  view.replaceChildren(views.login(async () => { forget(); shown = {}; await show(); warm(); }));
+}
+
+// New data came behind a screen: draw it again, but never under a finger, over a word half typed,
+// or over something the owner opened.
+let touching = false, waits = false, due = 0;
+const signedOut = () => document.body.classList.contains("signed-out");
+const inUse = () => touching || $("viewer").open || view.querySelector("details[open]")
+  || [...view.querySelectorAll("input[type=text], input[type=search], textarea")].some((x) => x.value) || (document.activeElement && /^(SELECT|INPUT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.id !== "add");
+function redraw(after = 60) {
+  clearTimeout(due);
+  due = setTimeout(() => {
+    const {name, id} = where();
+    if (!LIVE.has(name) || (name === "stock" && !id) || signedOut()) return;
+    waits = Boolean(inUse());
+    if (!waits) show(true);
+  }, after);
+}
+addEventListener("pointerdown", (e) => {
+  touching = true;
+  const link = e.target.closest && e.target.closest('a[href^="#/stock/"]');
+  if (link) shard(link.hash.split("/")[2]);              // on its way before the finger lifts
+}, {passive: true});
+for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => { touching = false; if (waits) redraw(400); }, {passive: true});
+watch((changed) => { if (changed) redraw(); else fresh(); });
+
+const shard = (t) => file(`stocks/${/^[A-Z]/.test(t) ? t[0] : "0"}.json`).catch(() => null);
+// what the other screens need, once this one is up
+async function warm() {
+  if (signedOut()) return;
+  try {
+    dress(await file("logos.json").catch(() => null));
+    const [snapshot] = await Promise.all([file("snapshot.json"), get("market"), get("lists"), file("symbols.json"), get("settings")].map((p) => p.catch(() => null)));
+    const listed = snapshot && snapshot.list ? snapshot.list.entries.map((e) => e.ticker) : [];
+    if (!(navigator.connection && navigator.connection.saveData)) for (const t of new Map(listed.map((t) => [t[0], t])).values()) await shard(t);
+  } catch { /* each screen asks for itself */ }
 }
 
 async function follow() {
-  if (document.visibilityState !== "visible" || document.body.classList.contains("signed-out") || !LIVE.has(where().name) || $("viewer").open) return;
+  if (document.visibilityState !== "visible" || signedOut()) return;
   const changed = await feed.refresh().catch(() => false);
-  if ((changed || where().name === "today") && !view.querySelector("details[open]")) await show(true); else fresh();
+  if (changed || where().name === "today") redraw(); else fresh();
 }
 addEventListener("hashchange", () => show());
 document.addEventListener("visibilitychange", follow);
@@ -90,4 +136,5 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (first) first = false; else location.reload(); });
 }
 await show();
+warm();
 device.keep().catch(() => {});

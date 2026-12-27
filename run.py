@@ -783,7 +783,60 @@ def ci_tick(settings, limit: int | None, max_minutes: float | None) -> int:
     return 0 if not due or summary.get("complete") or summary.get("quota_spent") else 1
 
 
-def _app_data(settings, store) -> dict:
+def _app_news(settings, feed, hours: int = 96) -> int:
+    """The news desk's last picks into the app: the ones Telegram got before the app was there, and
+    the ones held back from the group (`xnews.APP_FROM` up). None twice, and no notification."""
+    from datetime import datetime, timezone
+
+    from tascreen import xnews
+
+    state = xnews.load_state(settings.data_dir / "xnews" / "state.json")
+    return feed.fill(xnews.for_app(state, int(datetime.now(timezone.utc).timestamp()) - hours * 3600))
+
+
+def _app_logos(settings, store, feed, files: dict, most: int) -> dict:
+    """Logos for the app's stocks (tascreen/market/logos.py): the bot's list first, then the owner's
+    lists, then the largest companies. Counts only."""
+    import os
+    from datetime import datetime, timezone
+
+    from tascreen import appdata
+    from tascreen.market import lists, logos
+    from tascreen.market.companies import Finnhub
+
+    key = (os.environ.get("FINNHUB_API_KEY") or "").strip()
+    if not key:
+        return {"logos": "no key"}
+    own = [s.split(":")[-1] for one in lists.Lists(settings.data_dir, lists.remote_from_environment()).owners()
+           for s in one.get("symbols") or []]
+    done = logos.refresh(feed.branch, [*appdata.first(files), *own, *appdata.by_size(files)], Finnhub(key).logo,
+                         most=most, today=datetime.now(timezone.utc).date())
+    return {f"logos_{k}": v for k, v in done.items()}
+
+
+APP_ANALYSES = 120          # the bot's list whole (setups_list.max_size), then the owner's lists
+
+
+def _app_analyses(settings, store, view, feed, files: dict) -> dict:
+    """The analysis of every stock on the bot's list and on the owner's lists into the app (owner,
+    2026-12-27: "every stock on your list: its analysis at the press of a button"). Counts only."""
+    from tascreen import alerts, appdata
+    from tascreen.market import lists
+
+    ours = [e["symbol"] for e in json.loads(files["snapshot.json"])["list"]["entries"]]
+    try:
+        own = [s for one in lists.Lists(settings.data_dir, lists.remote_from_environment()).owners() for s in one.get("symbols") or []]
+    except (ScreenerError, OSError) as exc:
+        log.warning("the owner's lists were not read: %s", type(exc).__name__)
+        own = []
+    wanted = list(dict.fromkeys([*ours, *own]))[:APP_ANALYSES]
+    found, pictures = appdata.analyses(store, view, wanted, alerts.default_png)
+    text = json.dumps(found, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    feed.branch.write({**pictures, "analyses.json": text})
+    return {"analyses": len(found), "analysis_charts": len(pictures)}
+
+
+def _app_data(settings, store, logos: int = 150) -> dict:
     """The night's data for the owner's app (tascreen/appdata.py). Counts only."""
     from datetime import datetime, timezone
 
@@ -799,8 +852,18 @@ def _app_data(settings, store) -> dict:
     if view is None:
         return {"status": "no scan"}
     files = appdata.build(store, view, benchmark=settings.flow.benchmark,
-                          break_atr=float(analyst_rules()["support_break_atr"]))
-    return {"status": "saved", **appdata.publish(feed, files, datetime.now(timezone.utc).date())}
+                          break_atr=float(analyst_rules()["support_break_atr"]),
+                          line_pct=(settings.alerts.verge_pct, settings.alerts.max_above_pct))
+    done = {"status": "saved", **appdata.publish(feed, files, datetime.now(timezone.utc).date())}
+    for name, extra in (("analyses", lambda: _app_analyses(settings, store, view, feed, files)),
+                        ("news", lambda: {"news": _app_news(settings, feed)}),
+                        ("logos", lambda: _app_logos(settings, store, feed, files, logos))):
+        try:
+            done.update(extra())
+        except Exception as exc:  # noqa: BLE001 - the night's data is saved; these may wait
+            log.exception("the app's %s were not saved", name)
+            done[name] = f"failed:{type(exc).__name__}"
+    return done
 
 
 def app_data(settings) -> int:
@@ -808,7 +871,7 @@ def app_data(settings) -> int:
     from tascreen.store import Store
 
     try:
-        done = _app_data(settings, Store(settings.data_dir))
+        done = _app_data(settings, Store(settings.data_dir), logos=1500)
     except Exception as exc:  # noqa: BLE001 - the log is public: the class name only
         log.exception("the app's data was not saved")
         print(f"app-data: failed ({type(exc).__name__})")
@@ -1101,6 +1164,8 @@ def ci_list(settings) -> int:
     group. The message comes from the event file, never from an argument or a variable: this
     log is public and shows both. One status line, never a symbol."""
     import os
+    import random
+    import time
 
     from tascreen import appfeed, notify
     from tascreen.market import companies, lists
@@ -1122,9 +1187,6 @@ def ci_list(settings) -> int:
             bot.send("הרשימות עוד מנוהלות בטריידינגוויו. הן יעברו לכאן לבד כשהבוט יסיים לעבור למקור החדש.")
             print("list: not switched yet")
             return 0
-        data, version = remote.read()
-        if data is None:                     # the first edit starts from TradingView's last copy
-            data, version = (remote.read("main", "data/lists.json")[0] or {}), ""
         bots, _ = remote.read("main", "data/setups_list.json")
         listed: dict = {}
 
@@ -1133,10 +1195,23 @@ def ci_list(settings) -> int:
                 listed.update(companies.directory(funds=True))
             return listed[ticker][0] if ticker in listed else None
 
-        reply, changed = lists.answer(text, list(data.get("lists") or []), settings.watchlist.id, resolve=resolve,
-                                      bot_symbols=[e["symbol"] for e in (bots or {}).get("entries") or []])
-        if changed is not None:
-            remote.write({"lists": changed}, version)
+        # Edits run side by side (2026-12-27: the runs waited in one group, where a newer one cancels
+        # the one that waits, and stocks added one after the other were lost): who comes second reads again.
+        for attempt in range(8):
+            data, version = remote.read()
+            if data is None:                 # the first edit starts from TradingView's last copy
+                data, version = (remote.read("main", "data/lists.json")[0] or {}), ""
+            reply, changed = lists.answer(text, list(data.get("lists") or []), settings.watchlist.id, resolve=resolve,
+                                          bot_symbols=[e["symbol"] for e in (bots or {}).get("entries") or []])
+            if changed is None:
+                break
+            try:
+                remote.write({"lists": changed}, version)
+                break
+            except lists.Moved:
+                if attempt == 7:
+                    raise
+                time.sleep(random.uniform(0.5, 2.0) * (attempt + 1))
         bot.send(reply)
     except (ScreenerError, OSError, KeyError, ValueError) as exc:
         log.exception("the list message failed")
@@ -1160,6 +1235,15 @@ def _flow_allowed(settings, store, day) -> set[str] | None:
     return flow.wide(snap) if settings.flow.gate == "wide" else flow.passing(snap)
 
 
+def _at_the_line(settings, store, day) -> set[str] | None:
+    """`_flow_allowed` without the stretched stocks (owner, 2026-12-27: "not too stretched, exactly at
+    the breakout line"): who the evening research, the live watch and the lines may bring."""
+    from tascreen import flow
+
+    allowed = _flow_allowed(settings, store, day)
+    return None if allowed is None else allowed - set((flow.read(store.root, day.isoformat()) or {}).get("stretched") or [])
+
+
 def _pickable(settings):
     """Whether the bot may pick a symbol for the owner (universe.pick_exchanges; owner,
     2026-11-24: Nasdaq only). The owner's own watchlist is not picked, so never filtered."""
@@ -1181,6 +1265,10 @@ def _flow_map(settings, store, target) -> dict:
             return {"status": "no scan of the session yet"}
         snap = flow.snapshot(view.stocks, store.read_bars, store.read_bars(settings.flow.benchmark),
                              settings.flow, target)
+        from tascreen import opportunities
+
+        # for the runs without the bars (the live watch): what is too far over its 50-day average
+        snap["stretched"] = [s for s in sorted(snap["stocks"]) if opportunities.stretched(store.read_bars(s), settings.flow)]
         flow.save(store.root, snap)
     return {"rated": len(snap["stocks"]), "passing": len(snap["passing"]),
             "leading_industries": len(snap.get("leading_industries") or [])}
@@ -1374,11 +1462,16 @@ def _setups_list(settings, store, target, client=None, owner=None) -> dict:
         found, counts = setups_list.find_setups(store.root, symbols, cfg, weak_market=weak)
         sent = {s: x for s, x in _sent_recommendations(settings, store, target, passing,
                                                       first=state.get("version", 0) < 4).items() if ok(s)}
-        # a setup of its own, if it shows one, comes first, unless it only fills a short list (that
-        # would keep this stock off the list); an opportunity has an exit, a leader none
-        ours = {**sent, **{s: o for s, o in others.items() if sent.get(s, {}).get("kind", "flow") == "flow"}}
-        found = {**ours, **{s: x for s, x in found.items() if x.get("strict", True) or s not in ours}}
-        counts = {**counts, "recommended": len(sent), "opportunities": len(others)}
+        near = None if allowed is None else set(symbols)
+        lines = setups_list.line_setups(view.day.isoformat(), [v for v in alerts.on_the_verge(
+            view, settings.alerts.verge_pct, cfg.exclude_patterns)
+            if v["pattern"] in _alert_patterns(settings, store) and ok(v["symbol"])], near, store.read_bars)
+        # one setup a stock; and none that already ran from its line (owner, 2026-12-27)
+        closes = dict(zip(view.stocks["symbol"], view.stocks["close"]))
+        every = setups_list.merge_found(found, sent, lines, others)
+        found = {s: x for s, x in every.items() if setups_list.near_line(x, closes.get(s), settings.alerts.max_above_pct)}
+        counts = {**counts, "recommended": len(sent), "opportunities": len(others), "at_line": len(lines),
+                  "ran": len(every) - len(found)}
         log.info("setups list: %s; the owner's lists: %s; breadth %s", counts, list_counts,
                  None if breadth is None else round(breadth, 1))
         state = setups_list.refresh(state, found, view, store.read_bars, cfg, extra=extra,
@@ -1592,7 +1685,7 @@ def _research_runner(settings, store, view):
         return research.research(view, store, breakouts, verge, llm=llm, verge_pct=settings.alerts.verge_pct,
                                  shortlist_size=cfg.shortlist, max_picks=cfg.max_picks,
                                  patterns=_alert_patterns(settings, store),
-                                 min_picks=cfg.min_picks, allowed=_flow_allowed(settings, store, view.day),
+                                 min_picks=cfg.min_picks, allowed=_at_the_line(settings, store, view.day),
                                  news_of=lambda symbols: _news(settings, symbols),
                                  market=_market_moves(settings), analyse=analyse)
     return run
@@ -1670,9 +1763,9 @@ def research_dry(settings) -> int:
         return 1
     rates = alerts.hit_rates(store.read_ledger(), settings.outcomes.min_cases)
     skip = settings.alerts.skip_patterns
-    breakouts = alerts.bullish_breakouts(view, store.read_bars, rates, skip=skip)
+    breakouts = alerts.bullish_breakouts(view, store.read_bars, rates, skip=skip, max_above_pct=settings.alerts.max_above_pct)
     verge = [{**v, "hit_rate": rates.get(v["pattern"])}
-             for v in alerts.on_the_verge(view, settings.alerts.watch_pct, skip)]
+             for v in alerts.on_the_verge(view, settings.alerts.verge_pct, skip)]
     result = _research_runner(settings, store, view)(breakouts, verge)
     bot = notify.tag(notify.from_environment(), "evening")
     if bot is not None and result["status"] in ("picked", "none"):
@@ -1747,7 +1840,7 @@ def ci_live(settings, max_minutes: float) -> int:
         return finish("no scan")
     patterns = _alert_patterns(settings, store)
     near, far = alerts.watch_tiers(view, cfg.verge_pct, cfg.watch_pct, cfg.live_max_symbols, patterns)
-    allowed = _flow_allowed(settings, store, view.day)
+    allowed = _at_the_line(settings, store, view.day)
     if allowed is not None:                       # owner, 2026-10-28: only where the money flows
         near, far = [s for s in near if s in allowed], [s for s in far if s in allowed]
     ok = _pickable(settings)                      # owner, 2026-11-24: Nasdaq only
@@ -1803,7 +1896,8 @@ def ci_live(settings, max_minutes: float) -> int:
         if settings.explain.enabled:
             _session_move(settings, client, bot, store, day, sent, index_history, summary)
         found = alerts.live_crossings(view, got["prices"], day, sent.get("live", {}), patterns=patterns,
-                                      min_above_pct=cfg.live_min_above_pct, per_pattern=cfg.live_per_pattern)
+                                      min_above_pct=cfg.live_min_above_pct, per_pattern=cfg.live_per_pattern,
+                                      max_above_pct=cfg.max_above_pct)
         if found:
             symbols, at = [c["symbol"] for c in found], datetime.now(timezone.utc)
             news = _news(settings, symbols, client)
@@ -2438,7 +2532,7 @@ def ci_premarket(settings) -> int:
     if view is not None and movers["up"]:
         crossings = alerts.live_crossings(view, {m["symbol"]: m["price"] for m in movers["up"]}, day,
                                           sent.get("premarket_crossings", {}),
-                                          patterns=_alert_patterns(settings, store))
+                                          patterns=_alert_patterns(settings, store), max_above_pct=cfg.max_above_pct)
     why = _explain(settings, "pre-market", indexes, movers["up"] + movers["down"], now) if indexes else None
     bot.send(premarket.message(slot, movers, crossings, cfg.premarket_min_pct,
                                index_line=explain.index_line(indexes, premarket=True), why=why), html=True)
@@ -2904,6 +2998,11 @@ def xnews_pass(settings) -> int:
         night_hours=(cfg.night_start, cfg.night_end), night_min_importance=cfg.night_min_importance,
         night_max_per_round=cfg.night_max_per_round,
         llm_evening_reserve=cfg.claude_evening_reserve)
+    if summary["judged"] and getattr(bot, "app", None) is not None:
+        try:
+            summary["app"] = _app_news(settings, bot.app)
+        except Exception as exc:  # noqa: BLE001 - the app never costs a run its work
+            log.warning("the app did not get the news: %s", type(exc).__name__)
     print("xnews: " + " ".join(f"{k}={v}" for k, v in summary.items()))
     return 0
 

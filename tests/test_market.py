@@ -454,7 +454,7 @@ def test_the_owners_edits():
 
 class FakeGitHub:
     def __init__(self, files):
-        self.files, self.branches, self.calls = files, {"main"}, []
+        self.files, self.branches, self.calls, self.before_save = files, {"main"}, [], []
 
     def __call__(self, method, url, token, body=None):
         self.calls.append((method, url))
@@ -464,6 +464,9 @@ class FakeGitHub:
             self.branches.add(body["ref"].split("/")[-1])
             return 201, {}
         if method == "PUT":
+            if self.before_save:
+                self.before_save.pop()()
+                return 409, None
             if body["branch"] not in self.branches:
                 return 404, None
             self.files[(body["branch"], "lists.json")] = json.loads(base64.b64decode(body["content"]))
@@ -491,11 +494,16 @@ def test_a_list_message_end_to_end(tmp_path, monkeypatch, capsys):
     settings = load_settings()
     object.__setattr__(settings.prices, "source", "auto")
 
+    saved_now = lambda: github.files[("lists", "lists.json")]["lists"][0]["symbols"]  # noqa: E731
     assert run.ci_list(settings) == 0 and "טריידינגוויו" in said[-1][1]          # before the change of source
     github.files[("main", "data/prices.json")]["active"] = "market"
     assert run.ci_list(settings) == 0 and said[-1][0] == "-77" and "NVDA" in said[-1][1]
     saved = github.files[("lists", "lists.json")]["lists"]
     assert saved == [{"id": "170201612", "name": "שלי", "symbols": ["NYSE:KO", "NASDAQ:NVDA"]}]
+    event.write_text(json.dumps({"inputs": {"text": "הסר KO"}}), encoding="utf-8")      # another edit saved in between stays
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    github.before_save.append(lambda: github.files[("lists", "lists.json")]["lists"][0]["symbols"].insert(0, "NASDAQ:AMD"))
+    assert run.ci_list(settings) == 0 and saved_now() == ["NASDAQ:AMD", "NASDAQ:NVDA"]
     printed = capsys.readouterr().out
     assert "list: changed" in printed and "NVDA" not in printed               # the log is public
     assert lists.Lists(tmp_path, lists.Remote("t", github)).get("170201612")["symbols"][-1] == "NASDAQ:NVDA"

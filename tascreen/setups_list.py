@@ -14,7 +14,14 @@ and volume floors):
 - retest: a chart-pattern breakout (not a wedge, `exclude_patterns`) or a resistance-zone
   breakout whose retest held so;
 - breakout: a chart-pattern breakout (not a wedge) in the last `entry_sessions` sessions, on
-  at least `min_breakout_volume` times the average volume: on the list to follow its retest.
+  at least `min_breakout_volume` times the average volume: on the list to follow its retest;
+- line (owner, 2026-12-27: "not stretched, exactly at the breakout line"): a forming pattern whose
+  breakout line is at most `alerts.verge_pct` over the close, on a stock that passes the money-flow
+  filter (`line_setups`). It waits (`broke` false) until a close over the line; from then on it is held
+  like every breakout.
+
+Near the line only (the same request): a setup on a line goes in at most `alerts.max_above_pct` over
+it (`near_line`), and an entry more than `leave_above_pct` over its line leaves.
 
 In a weak market (under `weak_market_pct` of the followed stocks above their 150-day average)
 only the 150-day holds go in (owner, 2026-10-06, after the study: the other setups failed most
@@ -85,13 +92,14 @@ REMOVE = "mcp-watchlist-remove-from-watchlist"
 LISTS = "mcp-watchlist-list-watchlists"   # {"watchlists": [{"id", "name", "symbols", ...}]} (live, 2026-10-06)
 # 1: the research team's picks; 2 (2026-10-05): the owner's setups; 3 (2026-10-06): his own lists
 # and foreign companies scanned too. A new version rebuilds the list at once (run.py).
-VERSION = 6                 # 4: the recommended stocks too (2026-10-31); 5: the whole filter, none stretched (2026-11-04)
+VERSION = 7                 # 7: at the breakout line (2026-12-27)
+                            # 4: the recommended stocks too (2026-10-31); 5: the whole filter, none stretched (2026-11-04)
                             # 6: only the pick exchanges, Nasdaq (owner, 2026-11-24)
 # one entry a stock: the first of these it shows; the last four are the stocks the bot
 # recommended in Telegram (owner, 2026-10-31: "every stock you send me goes into TradingView")
-KINDS = ("retest", "ma150", "breakout", "ma20", "alert", "pick", "opp", "flow")
+KINDS = ("line", "retest", "ma150", "breakout", "ma20", "alert", "pick", "opp", "flow")
 
-KIND_HE = {"ma150": "ממוצע 150", "ma20": "ממוצע 20", "retest": "בדיקה אחרי פריצה", "breakout": "פריצה",
+KIND_HE = {"line": "על קו הפריצה", "ma150": "ממוצע 150", "ma20": "ממוצע 20", "retest": "בדיקה אחרי פריצה", "breakout": "פריצה",
            "alert": "התראת פריצה", "pick": "בחירת דוח הערב", "opp": "הזדמנות בממוצע עולה",
            "flow": "מובילה בזרימת הכסף"}
 SENT_TEXT = {"alert": "נשלחה כהתראת פריצה בזמן המסחר", "pick": "נבחרה בדוח הערב",
@@ -109,6 +117,8 @@ REASONS = {
     "trend": "המגמה העולה נשברה (מתחת לממוצעים הארוכים או רחוק מהשיא)",
     "flow": "לא עוברת יותר את מסנן זרימת הכסף",
     "stretched": "מתוחה מדי: רחוקה מממוצע 50",
+    "ran": "כבר רצה רחוק מקו הפריצה",
+    "away": "התרחקה מתחת לקו הפריצה",
     "exchange": "הרשימה עכשיו רק למניות נאסד״ק",
 }
 WEAK_MARKET_KINDS = ("ma150",)            # what may go in while the market is weak
@@ -338,6 +348,45 @@ def level_now(entry: dict[str, Any], bars: pd.DataFrame) -> float:
     return float(entry["line"]) + float(entry.get("slope") or 0.0) * len(_after(bars, entry["line_day"]))
 
 
+def line_setups(day: str, verge: list[dict], allowed: set[str] | None, bars_of: Callable) -> dict[str, dict[str, Any]]:
+    """The stocks right under a breakout line (alerts.on_the_verge, nearest first), as the list's
+    setups; one a stock. Only the `allowed` (the money-flow filter; None: all)."""
+    out: dict[str, dict[str, Any]] = {}
+    for v in verge:
+        if v["symbol"] in out or (allowed is not None and v["symbol"] not in allowed):
+            continue
+        bars = bars_of(v["symbol"])
+        if bars is None or bars.empty:
+            continue
+        out[v["symbol"]] = {"kind": "line", "pattern": v["pattern"], "text": f"ממש מתחת לקו הפריצה של {v['name']}",
+                            "since": day, "strict": True, "volume": 0.0, "level": "line", "line": float(v["line"]),
+                            "slope": 0.0, "line_day": day, "watch": float(v["line"]), "broke": False,
+                            "target": float(v["target"]) if _finite(v.get("target")) else None,
+                            "atr": float(atr_series(bars, 14).iloc[-1])}
+    return out
+
+
+def merge_found(own: dict[str, dict], sent: dict[str, dict], lines: dict[str, dict], others: dict[str, dict]) -> dict[str, dict]:
+    """One setup a stock, of tonight's: the analyst's strict ones on a line, then what was sent on a
+    line (an alert, a pick), the ones waiting at their line, the analyst's bounces, what else was
+    sent, the opportunities, and last what only fills a short list."""
+    by_line = lambda e: e.get("level") == "line"  # noqa: E731
+    strict = {s: e for s, e in own.items() if e.get("strict", True)}
+    out: dict[str, dict] = {}
+    for part in ({s: e for s, e in strict.items() if by_line(e)}, {s: e for s, e in sent.items() if by_line(e)}, lines, strict,
+                 {s: e for s, e in sent.items() if e["kind"] != "flow"}, others, sent, own):
+        for symbol, e in part.items():
+            out.setdefault(symbol, e)
+    return out
+
+
+def near_line(setup: dict[str, Any], close: Any, max_above_pct: float) -> bool:
+    """Whether a setup standing on a breakout line may go in: the close not far over the line."""
+    line = setup.get("line")
+    return not (setup.get("level") == "line" and _finite(close) and _finite(line)
+                and float(close) > float(line) * (1 + max_above_pct / 100))
+
+
 def sent_setups(day: str, *, picks: list[dict], live: dict[str, dict], leaders: list[str],
                 allowed: set[str] | None, opps: dict[str, dict] | None = None) -> dict[str, dict[str, Any]]:
     """The stocks the bot recommended in Telegram on `day`, as the list's setups (owner,
@@ -364,7 +413,9 @@ def sent_setups(day: str, *, picks: list[dict], live: dict[str, dict], leaders: 
             put(symbol, "alert", source_pattern=pattern or None)
     for p in picks:
         if p.get("day") == day and p.get("symbol"):
-            put(p["symbol"], "pick", source_pattern=p.get("pattern"))
+            line = {"level": "line", "line": float(p["line"]), "slope": 0.0, "line_day": day, "watch": float(p["line"]),
+                    "broke": p.get("kind") == "breakout"} if _finite(p.get("line")) else {}
+            put(p["symbol"], "pick", source_pattern=p.get("pattern"), **line)
     for symbol, o in sorted((opps or {}).items()):
         put(symbol, "opp", text=f"נשלחה כהזדמנות: חזרה לממוצע {o['n']} העולה", level="ma", n=int(o["n"]),
             watch=float(o["average"]), atr=float(o["atr"]))
@@ -391,13 +442,15 @@ def review(entries: list[dict], view: ScanView, bars_of: Callable, *, break_atr:
            qualify: Callable[[dict], bool] = lambda e: True,
            trending: set[str] | None = None, passing: set[str] | None = None,
            stretched: set[str] | frozenset = frozenset(),
-           exchanges: tuple[str, ...] = ()) -> tuple[list[dict], list[dict]]:
+           exchanges: tuple[str, ...] = (), leave_above_pct: float | None = None,
+           wait_below_pct: float = 5.0) -> tuple[list[dict], list[dict]]:
     """(entries kept, events): each event is {"symbol", "kind", "what": "removed", "reason"}.
     `extra`: the owner's stocks followed beside the scan's. `trending`: the stocks still in
     the money-flow map's uptrend (tascreen/flow.py; None: not checked). `passing`: the stocks
     passing the whole filter (None: not checked). `stretched`: the ones too far over their
     50-day average; an entry from tonight stays the night (the owner's "what you send goes on
-    the list"). An entry without the session's close is kept as it is (a gap in the data)."""
+    the list"). `leave_above_pct`: an entry on a breakout line leaves this far over it. One still
+    waiting under its line (`broke` false) leaves `wait_below_pct` under it. An entry without the session's close is kept as it is (a gap in the data)."""
     kept, events = [], []
     followed = set(view.stocks["symbol"]) | set(extra)
     for e in entries:
@@ -431,7 +484,16 @@ def review(entries: list[dict], view: ScanView, bars_of: Callable, *, break_atr:
         atr = float(atr_series(bars, 14).iloc[-1])
         level = level_now(e, bars)
         after = _after(bars, e["since"])
-        if _finite(atr) and _finite(level) and close < level - break_atr * atr:
+        if e.get("level") == "line" and _finite(level):
+            if leave_above_pct is not None and close > level * (1 + leave_above_pct / 100):
+                drop("ran")
+                continue
+            if e.get("broke") is False:
+                if close < level * (1 - wait_below_pct / 100):
+                    drop("away")
+                    continue
+                e = {**e, "broke": close > level}
+        if _finite(atr) and _finite(level) and e.get("broke") is not False and close < level - break_atr * atr:
             drop("fell_ma" if e.get("level") == "ma" else "fell_back")
         elif _finite(e.get("target")) and len(after) and float(after["high"].max()) >= float(e["target"]):
             drop("target")
@@ -470,7 +532,8 @@ def refresh(state: dict[str, Any], found: dict[str, dict], view: ScanView, bars_
         entries = []
     kept, gone = review(entries, view, bars_of, break_atr=break_atr, keep_sessions=cfg.keep_sessions,
                         extra=extra, qualify=lambda e: qualifies(e, cfg), trending=trending,
-                        passing=passing, stretched=stretched, exchanges=exchanges)
+                        passing=passing, stretched=stretched, exchanges=exchanges,
+                        leave_above_pct=cfg.leave_above_pct)
     mine, before = set(extra), {e["symbol"]: e for e in entries}
     events += gone
     by = {e["symbol"]: e for e in kept}
@@ -483,6 +546,8 @@ def refresh(state: dict[str, Any], found: dict[str, dict], view: ScanView, bars_
             # last night's setup is over and tonight's is on: it never left (2026-12-22: four
             # stocks stood under both "in" and "out" of one message, and twice in the coach's record)
             old, events = before[symbol], [e for e in events if e["symbol"] != symbol]
+        if old is not None and setup["kind"] == "line" and old.get("kind") == "line" and old.get("pattern") == setup.get("pattern"):
+            setup = {**setup, "since": old["since"]}    # still waiting at the same line: nothing new to tell
         entry = {"symbol": symbol, **setup, "added": (old or {}).get("added", view.day.isoformat()),
                  "from_lists": symbol in mine}
         if old is None:
@@ -518,7 +583,7 @@ def open_review(state: dict[str, Any], prices: dict[str, float], cfg, *, break_a
     entries: list[dict] = []
     for e in state.get("entries") or []:
         price, watch, atr = prices.get(e["symbol"]), e.get("watch"), e.get("atr")
-        if _finite(price) and _finite(watch) and _finite(atr) and float(price) < float(watch) - break_atr * float(atr):
+        if e.get("broke") is not False and _finite(price) and _finite(watch) and _finite(atr) and float(price) < float(watch) - break_atr * float(atr):
             events.append(_removed(e, "opened_below"))
         else:
             entries.append(e)
@@ -527,7 +592,8 @@ def open_review(state: dict[str, Any], prices: dict[str, float], cfg, *, break_a
     for c in state.get("pool") or []:
         price = prices.get(c["symbol"])
         if (len(entries) < cfg.min_size and c["symbol"] not in have and _finite(price)
-                and _finite(c.get("watch")) and float(price) >= float(c["watch"])):
+                and _finite(c.get("watch")) and float(price) >= float(c["watch"])
+                and near_line({**c, "line": c["watch"]}, price, cfg.leave_above_pct)):
             entries.append({**c, "added": day, "filled": True})
             have.add(c["symbol"])
             events.append({"symbol": c["symbol"], "kind": c["kind"], "what": "filled", "text": c["text"],

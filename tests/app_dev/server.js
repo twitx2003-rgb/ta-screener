@@ -28,6 +28,11 @@ function github(url, options) {
     const {inputs} = JSON.parse(options.body);
     requests.push([run[1], inputs]);
     if (run[1] === "analyst.yml") setTimeout(() => say(scene.analysis.replace("{t}", inputs.symbol)), 3000);
+    if (run[1] === "lists.yml") setTimeout(() => {
+      const file = path.join(data, "lists/lists.json"), all = JSON.parse(fs.readFileSync(file, "utf8")), [what, t] = inputs.text.split(" "), one = all.lists[0];
+      one.symbols = one.symbols.filter((s) => s.split(":")[1] !== t).concat(what === "הוסף" ? ["NASDAQ:" + t] : []);
+      keep(file, JSON.stringify(all));
+    }, 1500);
     if (run[1] === "ask.yml") setTimeout(() => say(scene.answer), 3000);
     return answer(204);
   }
@@ -58,6 +63,7 @@ http.createServer(async (req, res) => {
     res.status = (s) => { res.statusCode = s; return res; };
     res.json = (x) => { res.setHeader("Content-Type", "application/json; charset=utf-8"); res.end(JSON.stringify(x)); };
     res.send = (x) => res.end(x);
+    await new Promise((done) => setTimeout(done, Number(process.env.SLOW || 0)));      // SLOW=800: a phone's network
     return app(req, res);
   }
   const file = path.join(site, path.normalize(url.pathname === "/" ? "/index.html" : url.pathname));

@@ -38,8 +38,16 @@ export const num = (text, tone = "") => el("bdi", {class: ("n " + tone).trim(), 
 export const move = (x, digits) => num(percent(x, digits), !isNumber(x) || Math.abs(x) < 0.005 ? "" : x > 0 ? "up" : "down");
 export const ticker = (t) => el("bdi", {class: "ticker", dir: "ltr", translate: "no"}, t);
 
-// a stock's round mark: its first letter on a colour of its own, the same everywhere
-export const badge = (t) => el("span", {class: "badge b" + ([...t].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) % 8), dir: "ltr", "aria-hidden": "true", translate: "no"}, t[0]);
+// a stock's round mark: the company's logo (market/logos.py) over its first letter, which stays
+// when there is no logo, or none came
+const logos = new Map();
+const logo = (t) => (logos.get(t) ? el("img", {src: "/api/app?" + new URLSearchParams({op: "image", path: `logos/${logos.get(t)}.png`}), alt: "", width: 128, height: 128,
+  loading: "lazy", decoding: "async", on: {error: (e) => e.target.remove()}}) : "");
+export const badge = (t) => el("span", {class: "badge b" + ([...t].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) % 8), "data-stock": t, dir: "ltr", "aria-hidden": "true", translate: "no"}, t[0], logo(t));
+export function dress(index) {
+  for (const [t, name] of Object.entries(index || {})) if (name) logos.set(t, name);
+  for (const mark of document.querySelectorAll(".badge[data-stock]")) if (!mark.querySelector("img")) mark.append(logo(mark.dataset.stock));
+}
 
 const ISRAEL = "Asia/Jerusalem";
 const format = (options) => new Intl.DateTimeFormat("he-IL", {timeZone: ISRAEL, ...options});

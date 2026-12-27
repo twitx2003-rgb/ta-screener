@@ -475,11 +475,12 @@ def evening_report(store: Store, view: ScanView, cfg, *, bot: Any, min_cases: in
     if sent.get("evening"):
         return {"status": "already sent"}
     rates = alerts.hit_rates(store.read_ledger(), min_cases)
-    breakouts = alerts.bullish_breakouts(view, store.read_bars, rates, days=recent_days, skip=cfg.skip_patterns)
-    # the setups: forming patterns up to watch_pct below their line (owner, 2026-09-30: "a
-    # really good setup"; verge_pct alone gave one candidate)
+    breakouts = alerts.bullish_breakouts(view, store.read_bars, rates, days=recent_days, skip=cfg.skip_patterns,
+                                         max_above_pct=cfg.max_above_pct)
+    # owner, 2026-12-27: "exactly at the breakout line": up to verge_pct below it (from 2026-09-30
+    # it was watch_pct, "a really good setup"), and no breakout that already ran
     verge = [{**v, "hit_rate": rates.get(v["pattern"])}
-             for v in alerts.on_the_verge(view, cfg.watch_pct, cfg.skip_patterns)]
+             for v in alerts.on_the_verge(view, cfg.verge_pct, cfg.skip_patterns)]
     try:
         result = run(breakouts, verge)
     except Exception as exc:                        # UsageLimit, ProviderError, a bug: never a lost day
@@ -552,6 +553,7 @@ def record_picks(store: Store, day: date, result: dict[str, Any]) -> None:
                      "key": detection_key(c["record"]) if c.get("record") else None,
                      "start": str((c.get("record") or {}).get("start", ""))[:10],
                      # what the follow-up holds it to (tascreen/followup.py)
+                     "line": _num(c.get("breakout" if c["kind"] == "breakout" else "line"), 4),
                      "close": _num(c.get("close"), 4), "target": _num(c.get("target"), 4), "exit": _num(cancel, 4),
                      "conviction": p["conviction"], "scores": p["scores"], "why_he": p["why_he"]})
     _write_json(research_dir(store) / "picks.json", rows)

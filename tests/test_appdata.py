@@ -40,3 +40,30 @@ def test_the_exit_of_a_listed_stock(tmp_path, monkeypatch):
 
 def test_shards():
     assert [appdata.shard(t) for t in ("NVLT", "brk.b", "9X")] == ["N", "B", "0"]
+
+
+def test_the_ones_at_their_line_come_first_and_a_waiting_one_has_no_exit(tmp_path, monkeypatch):
+    store, view, day = _files(tmp_path)
+    close = float(store.read_bars("NASDAQ:DB")["close"].iloc[-1])
+    entry = {"kind": "line", "level": "line", "text": "t", "since": "2026-01-02", "atr": 2.0, "from_lists": False}
+    monkeypatch.setattr(setups_list, "read", lambda root: {"day": day.isoformat(), "entries": [
+        {**entry, "symbol": "NYSE:HS", "since": day.isoformat(), "watch": 1.0}, {**entry, "symbol": "NASDAQ:DB", "watch": close * 1.01, "broke": False}]})
+    db, hs = appdata.bot_list(store, view, 0.5)["entries"]
+    assert db["ticker"] == "DB" and db["at_line"] is True and db["from_line"] < 0 and "exit" not in db
+    assert "at_line" not in hs and hs["exit"] == 0.0
+
+
+def test_every_listed_stock_has_its_analysis(tmp_path):
+    store, view, day = _files(tmp_path)
+    symbols = ["NASDAQ:DB", "NYSE:HS", "NYSE:NONE", "NASDAQ:DB"]
+    found, charts = appdata.analyses(store, view, symbols, lambda svg: svg.encode())
+    assert set(found) == {"DB", "HS"} and len(charts) == 2
+    db = found["DB"]
+    assert db["day"] == day.isoformat() and db["parts"][0]["part"] == "headline" and {"up", "down"} & {p["part"] for p in db["parts"]}
+    assert all(p["text"] and p["title"] for p in db["parts"]) and b"<svg" in charts[db["image"]]
+
+    def broken(svg):
+        raise OSError("no tool")
+
+    found, charts = appdata.analyses(store, view, symbols[:1], broken)
+    assert found["DB"]["parts"] and "image" not in found["DB"] and charts == {}          # the words come anyway

@@ -20,8 +20,8 @@ const DEFAULTS = {
   quiet: {on: false, from: "23:30", to: "07:30"},      // Israel time; off: the evening report comes at midnight
 };
 const DAY = /^\d{4}-\d\d-\d\d$/;
-const IMAGE = /^img\/\d{4}-\d\d-\d\d\/[0-9a-f]{16}\.png$/;
-const FILE = /^(?:snapshot|symbols|stocks\/[A-Z0])\.json$/;
+const IMAGE = /^(?:img\/\d{4}-\d\d-\d\d|logos)\/[0-9a-f]{16}\.png$/;
+const FILE = /^(?:snapshot|symbols|logos|analyses|stocks\/[A-Z0])\.json$/;
 const TICKER = /^[A-Z][A-Z0-9]{0,5}(?:[.-][A-Z])?$/;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DEVICES_MAX = 8;
@@ -132,7 +132,7 @@ const READS = {
   // the owner's own lists: the branch the bot edits, before its first edit the last copy (market/lists.py)
   async lists(k, q) {
     if (q.fresh) cache.delete("lists");
-    const data = await cached("lists", 20, async () =>
+    const data = await cached("lists", 5, async () =>
       await store.json(k.state, "lists.json", "lists") || await store.json(k.state, "data/lists.json", "main"));
     return [200, {lists: ((data || {}).lists || []).map((l) => ({name: l.name || "", symbols: l.symbols || []}))}];
   },

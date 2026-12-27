@@ -224,7 +224,7 @@ def write(llm: Any, user: str, *, searches: int) -> tuple[dict, dict]:
 # ── the bot's own list ──
 
 # why a stock is on the list (setups_list.KINDS), in the order of the slide
-LIST_GROUPS = (("retest", "חזרו לבדוק פריצה והחזיקו"), ("ma150", "החזיקו על ממוצע 150 יום"),
+LIST_GROUPS = (("line", "ממש על קו הפריצה"), ("retest", "חזרו לבדוק פריצה והחזיקו"), ("ma150", "החזיקו על ממוצע 150 יום"),
                ("breakout", "פרצו בימים האחרונים"), ("ma20", "החזיקו על ממוצע 20 יום"),
                ("alert", "התראת פריצה בזמן המסחר"), ("pick", "נבחרו בדוח הערב"),
                ("opp", "חזרו לממוצע עולה"), ("flow", "מובילות בזרימת הכסף"))

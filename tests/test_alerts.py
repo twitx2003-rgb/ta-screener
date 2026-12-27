@@ -391,3 +391,21 @@ def test_a_pass_whose_batch_call_fails_prices_only_the_nearest_one_by_one():
     source = NoBatch(day)
     got = asyncio.run(alerts.fetch_live_prices(source, [f"NASDAQ:S{n}" for n in range(28)], day, "America/New_York"))
     assert len(source.calls) == 1 + alerts.FALLBACK_SYMBOLS and set(got["prices"]) == {f"NASDAQ:S{n}" for n in range(10)}
+
+
+def test_only_what_is_at_the_breakout_line_is_sent(tmp_path):
+    """Owner, 2026-12-27: not stretched, exactly at the breakout line."""
+    from tascreen.alerts import live_crossings, ran_away
+
+    assert ran_away(102.1, 100.0, 2.0) and not ran_away(102.0, 100.0, 2.0) and not ran_away(130.0, 100.0, None)
+    assert not ran_away(float("nan"), 100.0, 2.0) and not ran_away(130.0, None, 2.0)
+    view = _view()
+    every = bullish_breakouts(view, lambda s: None, {})
+    over = {b["symbol"]: (b["close"] / b["breakout"] - 1) * 100 for b in every}
+    limit = (min(over.values()) + max(over.values())) / 2
+    near = bullish_breakouts(view, lambda s: None, {}, max_above_pct=limit)
+    assert 0 < len(near) < len(every) and all(over[b["symbol"]] <= limit for b in near)
+    _, _, view, session = _live_setup(tmp_path)
+    line = live_crossings(view, {"NASDAQ:DB": 500.0}, session, {})[0]["line"]
+    sent = lambda over: live_crossings(view, {"NASDAQ:DB": line * over}, session, {}, min_above_pct=0.5, max_above_pct=2.0)  # noqa: E731
+    assert sent(1.03) == [] and len(sent(1.015)) == 1             # ran away; and back at its line, it is sent

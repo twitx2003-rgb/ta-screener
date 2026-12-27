@@ -267,6 +267,12 @@ read the section you need here.
   black, blue for what is pressed and for a level, green and red for prices only, pills, round letter
   marks, a floating glass tab bar; the rail of a listed stock is red down to the exit, green up to the
   target. No logo or asset of TradingView's. The bot's own chart pictures keep their colours.
+- Speed (owner, 2026-12-27: "a better response to touch"): every screen opens from memory or the phone's
+  last copy, and the network is asked behind it (`api.js`: `get`, `feed.ready`, `watch`); a screen is drawn
+  again only when something changed, never under a finger (`main.js`: `redraw`). Tabs answer on the way
+  down; a stock's data is asked for on the way down. No endless animation that repaints.
+- Logos: `market/logos.py`, from Finnhub's profiles, 150 new ones a night (`app.yml` by hand: all).
+- News: beside what is sent, every pick of importance 3 up (`xnews.for_app`, `Feed.fill`), silent.
 - To try it: `tests/app_dev/` (made-up companies; the real function over a folder that plays GitHub).
 
 ## Claude Code integration

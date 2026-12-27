@@ -259,6 +259,9 @@ class AlertsSettings:
     skip_patterns: tuple[str, ...] = ()
     live_min_above_pct: float = 0.5
     live_per_pattern: int = 2
+    # Exactly at the breakout line, nothing that ran away from it (owner, 2026-12-27): what is sent
+    # or goes on the list is at most verge_pct under its line and at most this far over it
+    max_above_pct: float = 2.0
     # Big moves before the open (tascreen/premarket.py; owner, 2026-09-28): 07:30, 08:30
     # and 09:15 New York time, the universe's stocks moving at least this much on real volume
     premarket: bool = True
@@ -270,13 +273,15 @@ class AlertsSettings:
 
     def __post_init__(self):
         for name in ("verge_pct", "watch_pct", "live_interval_minutes", "premarket_min_pct",
-                     "premarket_min_volume", "min_success_pct", "live_min_above_pct"):
+                     "premarket_min_volume", "min_success_pct", "live_min_above_pct", "max_above_pct"):
             object.__setattr__(self, name, float(getattr(self, name)))
         for name in ("top_analyses", "live_max_symbols", "far_every", "live_per_pattern"):
             object.__setattr__(self, name, int(getattr(self, name)))
         object.__setattr__(self, "skip_patterns", tuple(self.skip_patterns or ()))
         if not 1 <= self.far_every <= 6:
             raise ConfigError("alerts.far_every must be 1..6")
+        if not self.live_min_above_pct < self.max_above_pct <= 20:
+            raise ConfigError("alerts.max_above_pct must be above live_min_above_pct and at most 20")
         if not 0 < self.verge_pct <= 10:
             raise ConfigError("alerts.verge_pct must be above 0 and at most 10")
         if not self.verge_pct <= self.watch_pct <= 20:
@@ -481,6 +486,7 @@ class SetupsListSettings:
     ma20_bounce_volume: float = 1.5  # a 20-day bounce only on high volume
     ma20_needs_strong: bool = False  # a first hold of the 20-day is enough
     weak_market_pct: float = 40.0    # under this share above their 150-day: only 150-day holds go in
+    leave_above_pct: float = 5.0     # an entry this far over its breakout line leaves (2026-12-27)
     study_days: int = 7              # the history study (setups_study.py) is rebuilt this often
     list_exchanges: tuple[str, ...] = ("NASDAQ", "NYSE", "AMEX")   # ...their US-listed stocks and funds
 
@@ -490,7 +496,7 @@ class SetupsListSettings:
                      "pool_size", "open_after_minutes", "study_days"):
             object.__setattr__(self, name, int(getattr(self, name)))
         for name in ("min_bounce_volume", "min_breakout_volume", "fill_bounce_volume", "ma20_bounce_volume",
-                     "weak_market_pct"):
+                     "weak_market_pct", "leave_above_pct"):
             object.__setattr__(self, name, float(getattr(self, name)))
         object.__setattr__(self, "exclude_patterns", tuple(self.exclude_patterns))
         object.__setattr__(self, "list_exchanges", tuple(self.list_exchanges))
@@ -510,6 +516,8 @@ class SetupsListSettings:
             raise ConfigError("setups_list.fill_bounce_volume must be 0.5..min_bounce_volume")
         if not (0.5 <= self.ma20_bounce_volume <= 5 and 0 <= self.weak_market_pct <= 100):
             raise ConfigError("setups_list: ma20_bounce_volume 0.5..5, weak_market_pct 0..100")
+        if not 0 < self.leave_above_pct <= 50:
+            raise ConfigError("setups_list.leave_above_pct must be above 0 and at most 50")
         if not (0 <= self.pool_size <= 100 and 0 <= self.open_after_minutes <= 120):
             raise ConfigError("setups_list: pool_size 0..100, open_after_minutes 0..120")
 

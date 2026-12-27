@@ -185,3 +185,68 @@ def test_only_a_runner_with_the_switch_has_a_feed(monkeypatch):
     assert appfeed.from_environment() is None
     monkeypatch.setenv("APP_FEED", "1")
     assert appfeed.from_environment() is not None
+
+
+def test_the_news_desks_picks_fill_the_days_once(github):
+    from tascreen import xnews
+
+    f, at = feed(github), int(NOON.timestamp())
+    row = {"id": "1", "author": "a", "url": "https://bsky.app/a?x=1&y=2", "importance": 3, "summary_he": "one", "analysis_he": "", "headline_he": "h"}
+    told = {**row, "url": "https://bsky.app/b", "importance": 4}
+    f.add("news", xnews.item(xnews.Post("2", "b", "", told["url"], ""), told), is_html=True)
+    state = {"day_log": [{**told, "at": at - 5}, {**row, "at": at - 3600}, {**row, "at": at - 40 * 3600, "url": "https://bsky.app/c"},
+                         {**row, "at": at, "importance": 2, "url": "https://bsky.app/d"}, {**row, "at": at - 99 * 3600, "url": "https://bsky.app/e"}, "x"]}
+    stories = xnews.for_app(state, at - 96 * 3600)
+    assert len(stories) == 3 and f.fill(stories) == 2 and f.fill(stories) == 0 and f.fill([]) == 0
+    today, before = (json.loads(github.files()[f"feed/2026-12-{d}.json"]) for d in ("29", "27"))
+    assert [x["level"] for x in today] == [1, 2] and today[0]["silent"] and len(before) == 1        # by their time
+
+
+def test_logos(github):
+    import io
+
+    from PIL import Image
+
+    from tascreen.errors import ProviderError
+    from tascreen.market import logos
+
+    def png(back, mark=None, size=(200, 100)):
+        picture = Image.new("RGBA", size, back)
+        if mark:
+            picture.paste(mark, (60, 30, 140, 70))
+        out = io.BytesIO()
+        picture.save(out, "PNG")
+        return out.getvalue()
+
+    look = lambda raw, xy: Image.open(io.BytesIO(logos.tile(raw))).convert("RGB").getpixel(xy)  # noqa: E731
+    assert look(png((0, 0, 0, 0), (200, 0, 0, 255)), (1, 1)) == (255, 255, 255)                  # behind a transparent one: white
+    assert look(png((0, 0, 0, 0), (255, 255, 255, 255)), (1, 1)) == (15, 15, 15)                 # ...a white mark: dark
+    assert look(png((0, 0, 200, 255), (255, 255, 255, 255)), (1, 1)) == (0, 0, 200)              # its own colour to the edges
+    assert look(png((0, 0, 0, 0), (200, 0, 0, 255)), (64, 64)) == (200, 0, 0)
+    assert logos.tile(png((0, 0, 0, 0))) is None and logos.tile(png((9, 9, 9, 255))) is None
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="#00c800"/></svg>'
+    assert look(svg, (64, 64)) == (0, 200, 0)
+
+    asked = []
+
+    def address(ticker):
+        asked.append(ticker)
+        return "" if ticker == "FUND" else f"https://x/{ticker}"
+
+    def get(url):
+        if url.endswith("BAD"):
+            raise ProviderError("x")
+        return b"not a picture" if url.endswith("ODD") else svg
+
+    branch = Branch("t", request=github, sleep=lambda s: None)
+    run = lambda day, most=9: logos.refresh(branch, ["A", "FUND", "BAD", "ODD", "A", "B"], address, most=most, today=date(2026, 12, day), get=get)  # noqa: E731
+    assert run(27, 1)["new"] == 1 and asked == ["A"]
+    assert run(27) == {"known": 1, "asked": 4, "new": 1, "none": 1, "failed": 2}
+    index = json.loads(github.files()["logos.json"])
+    assert index["FUND"] == "" and index["A"] == index["B"] and f"logos/{index['A']}.png" in github.files()
+    asked.clear()
+    run(28)
+    assert asked == ["BAD", "ODD"]
+    asked.clear()
+    run(1)
+    assert asked == ["FUND", "BAD", "ODD"]                                                       # the month's first day

@@ -2,7 +2,7 @@
 // when there is none), and the notifications. export.py writes VERSION and SHELL.
 "use strict";
 const VERSION = "__VERSION__", SHELL = ["__SHELL__"];
-const SHELL_CACHE = "shell-" + VERSION, DATA = "data", IMAGES = "images", IMAGES_MAX = 160;
+const SHELL_CACHE = "shell-" + VERSION, DATA = "data", IMAGES = "images", IMAGES_MAX = 160, LOGOS = "logos", LOGOS_MAX = 1200;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, {cache: "reload"}))))
@@ -33,14 +33,14 @@ async function data(request) {
   }
 }
 
-async function image(request) {
-  const cache = await caches.open(IMAGES), kept = await cache.match(request);
+async function image(request, name = IMAGES, most = IMAGES_MAX) {
+  const cache = await caches.open(name), kept = await cache.match(request);
   if (kept) return kept;
   const answer = await fetch(request);
   if (answer.ok) {
     await cache.put(request, answer.clone());
     const all = await cache.keys();
-    for (const old of all.slice(0, Math.max(0, all.length - IMAGES_MAX))) await cache.delete(old);
+    for (const old of all.slice(0, Math.max(0, all.length - most))) await cache.delete(old);
   }
   return answer;
 }
@@ -48,13 +48,15 @@ async function image(request) {
 async function forget() {
   await caches.delete(DATA);
   await caches.delete(IMAGES);
+  await caches.delete(LOGOS);
 }
 
 self.addEventListener("fetch", (event) => {
   const {request} = event, url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== location.origin) return;
   if (url.pathname === "/api/app") {
-    event.respondWith(url.searchParams.get("op") === "image" ? image(request) : data(request));
+    const logo = (url.searchParams.get("path") || "").startsWith("logos/");
+    event.respondWith(url.searchParams.get("op") !== "image" ? data(request) : logo ? image(request, LOGOS, LOGOS_MAX) : image(request));
   } else if (!url.pathname.startsWith("/api/")) {
     const page = request.mode === "navigate";
     event.respondWith(caches.open(SHELL_CACHE).then((c) => c.match(page ? "/" : request)).then((kept) => kept || fetch(request)));

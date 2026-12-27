@@ -44,8 +44,14 @@ export function rich(html) {
 }
 const convertLine = (line) => [...parse(line).childNodes].map(convert);
 
+// what a message says does not change: each is read once
+function once(read) {
+  const known = new WeakMap();
+  return (item) => { if (!known.has(item)) known.set(item, read(item)); return known.get(item); };
+}
+
 // {title, rest} of a message, the first line's emoji left out (the app has its own marks)
-export function summary(item) {
+export const summary = once((item) => {
   let lines = plain(item.html).split("\n").map((l) => l.trim()).filter(Boolean);
   const stock = (lines[0] || "").startsWith("⚡") ? lines.findIndex((l) => STOCK.test(l)) : -1;
   if (stock > 0) {                                      // a crossing opens with the stock (appfeed.headline)
@@ -54,6 +60,11 @@ export function summary(item) {
   }
   const title = (lines[0] || "עדכון").replace(EMOJI, "") || lines[0];
   return {title, rest: lines.slice(1).map((l) => l.replace(EMOJI, "").replace(/^•\s*/, "")).join(" ")};
+});
+// the one stock a message is about, for its mark
+export function about(item) {
+  const found = ["live", "analysis"].includes(item.kind) && /(?:^|· )([A-Z][A-Z0-9]{0,5}(?:\.[A-Z])?)(?=,| ·|$)/.exec(summary(item).title);
+  return found ? found[1] : "";
 }
 export function withoutTitle(html) {
   const at = html.indexOf("\n");
@@ -62,7 +73,7 @@ export function withoutTitle(html) {
 
 // a news message holds one story or more, each opened by its mark (xnews.item)
 const MARK = /^(🔴|🟠|🔵)\s*/u;
-export function stories(item) {
+export const stories = once((item) => {
   const parts = item.html.split(/\n{2,}(?=(?:🔴|🟠|🔵))/u).filter((p) => MARK.test(p.trim()));
   if (!parts.length) return [];
   const pictures = item.images || [];            // one for each story, or no telling whose they are
@@ -78,6 +89,7 @@ export function stories(item) {
     }
     return story;
   });
-}
+});
 export const lineOf = convertLine;
-export const mentions = (item, symbol) => new RegExp(`(^|[^A-Z0-9.])${symbol.replace(".", "\\.")}(?![A-Z0-9])`).test(plain(item.html));
+const words = once((item) => plain(item.html));
+export const mentions = (item, symbol) => new RegExp(`(^|[^A-Z0-9.])${symbol.replace(".", "\\.")}(?![A-Z0-9])`).test(words(item));

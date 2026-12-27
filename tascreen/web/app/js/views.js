@@ -1,9 +1,9 @@
 // The screens. Each gets its parameters and returns an element; `main.js` puts it on the page.
-import {feed, file, get, imageUrl, post} from "./api.js";
+import {again, feed, file, forget, get, imageUrl, learn, post} from "./api.js";
 import {bars, dayTrack, marketNow, marketWords, rail, spark, stockChart} from "./charts.js";
 import {badge, clock, dayKey, dayName, el, icon, isNumber, move, num, percent, price, shortDay, ticker, toast} from "./dom.js";
 import {device} from "./push.js";
-import {inline, lineOf, mentions, rich, stories, summary, withoutTitle} from "./text.js";
+import {about, inline, lineOf, mentions, rich, stories, summary, withoutTitle} from "./text.js";
 
 export const KINDS = {live: "פריצה", opp: "הזדמנות", followup: "מעקב", evening: "דוח הערב", lists: "הרשימה", market: "השוק",
                       news: "חדשות", analysis: "תשובה", system: "הבוט"};
@@ -15,7 +15,7 @@ const maybe = (promise) => promise.catch((error) => { if (error.status === 401) 
 const section = (title, more, ...children) => el("section", {}, el("div", {class: "head"}, el("h2", {}, title), more || ""), children);
 const link = (href, text) => el("a", {class: "more", href}, text);
 const empty = (title, text, ...more) => el("div", {class: "empty"}, el("h2", {}, title), el("p", {}, text), more);
-const stockLink = (t, ...children) => el("a", {href: "#/stock/" + t, class: "stock-link"}, ticker(t), children);
+const stockLink = (t, ...children) => el("a", {href: "#/stock/" + t, class: "stock-link marked"}, badge(t), ticker(t), children);
 
 const listed = (t, name) => el("a", {href: "#/stock/" + t, class: "stock-link"}, badge(t), ticker(t), el("span", {class: "name"}, name || ""));
 
@@ -37,7 +37,7 @@ function zoom(src, alt) {
 function row(item) {
   const {title, rest} = summary(item), first = (item.images || [])[0], src = first && imageUrl(first);
   return el("li", {}, el("a", {class: "row", href: "#/item/" + item.id},
-    el("time", {datetime: item.at}, clock(item.at)),
+    el("span", {class: "side"}, el("time", {datetime: item.at}, clock(item.at)), about(item) ? badge(about(item)) : ""),
     el("span", {class: "words"}, el("span", {class: "kind " + item.kind}, KINDS[item.kind] || ""), el("strong", {}, inline(title)), rest ? el("span", {class: "rest"}, inline(rest)) : ""),
     src ? el("img", {class: "thumb", src, alt: "", width: 84, height: 60, loading: "lazy"}) : ""));
 }
@@ -64,11 +64,11 @@ function olderButton(redraw) {
 
 // ------------------------------------------------------------------ today
 export async function today() {
-  const [snapshot, market] = await Promise.all([maybe(file("snapshot.json")), maybe(get("market")), feed.refresh()]);
+  const [snapshot, market] = await Promise.all([maybe(file("snapshot.json")), maybe(get("market")), feed.ready()]);
   const all = feed.all(), now = Date.now(), state = marketNow(snapshot && snapshot.sessions, now);
   const [title, when] = marketWords(state, now);
   const recent = all.filter((x) => x.kind !== "news" && now - Date.parse(x.at) < 36 * 36e5);
-  const news = all.filter((x) => x.kind === "news" && now - Date.parse(x.at) < 24 * 36e5).flatMap(stories).filter((s) => s.level >= 2).slice(0, 4);
+  const news = all.filter((x) => x.kind === "news" && now - Date.parse(x.at) < 72 * 36e5).flatMap(stories).slice(0, 5);
   const moves = (market && market.indexes) || {}, known = INDEXES.filter(([t]) => isNumber(moves[t]));
   const flow = snapshot && snapshot.flow, table = (snapshot && snapshot.results && snapshot.results.table) || [];
   return el("div", {class: "today"},
@@ -78,7 +78,7 @@ export async function today() {
       known.length ? el("p", {class: "small"}, `${market.moment === "pre-market" ? "לפני הפתיחה" : "במסחר"}, ${dayKey(market.at) === dayKey() ? "" : shortDay(dayKey(market.at)) + " "}${clock(market.at)}. המחירים באיחור של כ-15 דקות.`) : ""),
     section("מה קרה", link("#/alerts", "כל ההתראות"), recent.length ? el("ul", {class: "rows"}, recent.slice(0, 6).map(row))
       : el("p", {class: "quiet"}, "אין הודעות מהיממה האחרונה. פריצה, הזדמנות או דוח יופיעו כאן ברגע שיישלחו.")),
-    news.length ? section("חדשות חשובות", link("#/news", "כל החדשות"), el("ul", {class: "stories"}, news.map((s) => story(s, true)))) : "",
+    news.length ? section("חדשות אחרונות", link("#/news", "כל החדשות"), el("ul", {class: "stories"}, news.map((s) => story(s, true)))) : "",
     flow && flow.leading.length ? section("לאן הכסף זורם", "",
       el("p", {class: "note"}, "הענפים המובילים, שינוי בשלושה חודשים. הקו הדק הוא מדד S&P 500: ", num(percent(flow.market.r63, 0)), "."),
       bars(flow.leading.slice(0, 6), flow.market.r63),
@@ -101,7 +101,7 @@ function openItems(items) {
 
 // ------------------------------------------------------------------ alerts and one message
 export async function alerts({query}) {
-  await feed.refresh();
+  await feed.ready();
   const kind = query.get("kind") || "", box = el("div", {class: "alerts"});
   const draw = () => {
     const items = feed.all().filter((x) => (kind ? x.kind === kind : x.kind !== "news"));
@@ -136,7 +136,7 @@ function story(s, short) {
     !short ? picked.map((p) => picture(p, s.picture || "תמונה מהידיעה")) : "", s.picture && !short ? el("p", {class: "small"}, lineOf(s.picture)) : "");
 }
 export async function news({query}) {
-  await feed.refresh();
+  await feed.ready();
   const only = query.get("level") === "3", box = el("div", {class: "news"});
   const draw = () => {
     const items = feed.all().filter((x) => x.kind === "news").flatMap(stories).filter((s) => !only || s.level === 3);
@@ -156,50 +156,99 @@ function segments(mine) {
 }
 export async function list({query}) {
   if (query.get("mine")) return el("div", {}, segments(true), await myLists());
-  const snapshot = await maybe(file("snapshot.json")), data = snapshot && snapshot.list;
+  const [snapshot, done] = await Promise.all([maybe(file("snapshot.json")), maybe(file("analyses.json"))]), data = snapshot && snapshot.list;
   if (!data || !data.entries.length) return el("div", {}, segments(false), empty("הרשימה עוד ריקה", "הבוט מעדכן אותה כל לילה אחרי דוח הערב."));
+  const near = data.entries.filter((e) => e.at_line), rest = data.entries.filter((e) => !e.at_line), cards = (some) => el("ul", {class: "cards"}, some.map((e) => card(e, done)));
   return el("div", {}, segments(false),
-    el("p", {class: "note"}, `${data.entries.length} מניות, אחרי הסגירה של ${shortDay(data.day)}. החדשות למעלה.`),
-    el("ul", {class: "cards"}, data.entries.map((e) => el("li", {class: "card"},
+    el("p", {class: "note"}, `${data.entries.length} מניות, אחרי הסגירה של ${shortDay(data.day)}.`),
+    near.length ? section("על קו הפריצה", el("span", {class: "small"}, "הקרובות למעלה"), cards(near)) : "",
+    rest.length ? section(near.length ? "עוד ברשימה" : "ברשימה", el("span", {class: "small"}, "החדשות למעלה"), cards(rest)) : "",
+    data.left.length ? section("יצאו הלילה", "", el("ul", {class: "left"}, data.left.map((x) => el("li", {}, stockLink(x.ticker), el("span", {}, x.reason))))) : "");
+}
+function card(e, done) {
+  return el("li", {class: "card"},
       el("a", {class: "card-link", href: "#/stock/" + e.ticker}, badge(e.ticker), el("span", {class: "who"}, ticker(e.ticker), el("span", {class: "name"}, e.name || "")),
         spark(e.spark), el("span", {class: "quote"}, num(price(e.close)), move(e.change, 2))),
       el("p", {class: "reason"}, el("b", {}, e.kind_he), e.text ? `: ${e.text}` : "", el("span", {class: "small"}, ` מאז ${shortDay(e.since)}${e.mine ? ", מהרשימות שלך" : ""}`)),
-      rail(e)))),
-    data.left.length ? section("יצאו הלילה", "", el("ul", {class: "left"}, data.left.map((x) => el("li", {}, stockLink(x.ticker), el("span", {}, x.reason))))) : "");
+      isNumber(e.from_line) ? el("p", {class: "from-line" + (e.at_line ? " near" : "")}, num(percent(Math.abs(e.from_line)).replace("+", "")), e.from_line < 0 ? " מתחת לקו הפריצה" : " מעל קו הפריצה") : "",
+      rail(e), done && done[e.ticker] ? readAnalysis(e.ticker, done[e.ticker]) : el("a", {class: "read-more", href: "#/stock/" + e.ticker}, "לניתוח של ", ticker(e.ticker)));
+}
+// the night's technical analysis of a stock on a list, behind its button
+const LIGHTS = {green: "good", red: "bad", up: "good", down: "bad"};
+function analysisOf(symbol, a) {
+  return el("div", {class: "analysis"},
+    a.image ? picture(a.image, `הגרף של ${symbol} עם הרמות מהניתוח`) : "",
+    a.parts.map((p) => p.part === "headline" ? el("p", {class: "headline " + (LIGHTS[p.signal] || "")}, p.text)
+      : el("div", {class: "part " + (LIGHTS[p.signal] || "")}, el("h3", {}, p.title), el("p", {}, p.text))),
+    el("p", {class: "small"}, `לפי הסגירה של ${shortDay(a.day)}. לא ייעוץ השקעות.`));
+}
+function readAnalysis(symbol, a) {
+  const box = el("details", {class: "read", on: {toggle: () => { if (box.open && box.children.length === 1) box.append(analysisOf(symbol, a)); }}}, el("summary", {}, "הניתוח של ", ticker(symbol)));
+  return box;
 }
 
+// The bot changes the lists, in about a minute; the screen shows the change at once and looks for it.
+const edits = new Map(), EDIT_MS = 5 * 60000;           // symbol -> {what, at}
+let looking = 0;
+function lookAgain() {
+  clearTimeout(looking);
+  looking = setTimeout(async () => {
+    await again("lists");
+    if (edits.size) lookAgain();
+  }, 20000);
+}
+async function edit(what, symbol) {
+  const mine = {what, at: Date.now()};
+  edits.set(symbol, mine);
+  toast(what === "add" ? `${symbol} בדרך לרשימה` : `${symbol} יצאה מהרשימה`);
+  try {
+    await post("list", {what, symbol});
+    lookAgain();
+    return true;
+  } catch (error) {
+    if (edits.get(symbol) === mine) edits.delete(symbol);
+    toast(error.message);
+    return false;
+  }
+}
 async function myLists() {
   const box = el("div", {}), [{lists}, symbols] = await Promise.all([get("lists"), maybe(file("symbols.json"))]);
-  const names = new Map(symbols || []), gone = new Set();
+  const names = new Map(symbols || []), shown = lists.map((one) => ({name: one.name, tickers: one.symbols.map((s) => s.split(":").pop())}));
+  const has = new Set(shown.flatMap((one) => one.tickers));
+  for (const [symbol, e] of edits) if ((e.what === "add") === has.has(symbol) || Date.now() - e.at > EDIT_MS) edits.delete(symbol);
   const input = el("input", {id: "add", name: "symbol", type: "text", dir: "ltr", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", placeholder: "NVDA…", maxlength: 8});
-  const edit = async (what, symbol) => {
-    try {
-      await post("list", {what, symbol});
-      toast(what === "add" ? `${symbol} בדרך לרשימה. זה לוקח כדקה.` : `${symbol} יוצאת מהרשימה. זה לוקח כדקה.`);
-      return true;
-    } catch (error) { toast(error.message); return false; }
-  };
   const remove = (symbol) => {
-    gone.add(symbol);
+    const mine = {what: "remove", at: Date.now()};
+    edits.set(symbol, mine);
     draw();
-    const timer = setTimeout(async () => { if (!await edit("remove", symbol)) { gone.delete(symbol); draw(); } }, 6000);     // time to undo
-    toast(`${symbol} תצא מהרשימה`, {name: "ביטול", run: () => { clearTimeout(timer); gone.delete(symbol); draw(); }});
+    const timer = setTimeout(async () => { if (edits.get(symbol) === mine && !await edit("remove", symbol)) draw(); }, 5000);     // time to undo
+    toast(`${symbol} תצא מהרשימה`, {name: "ביטול", run: () => { clearTimeout(timer); edits.delete(symbol); draw(); }});
   };
-  const draw = () => box.replaceChildren(
-    el("form", {class: "add", on: {submit: async (e) => {
-      e.preventDefault();
-      const symbol = input.value.trim().toUpperCase();
-      if (!/^[A-Z][A-Z0-9]{0,5}(?:[.-][A-Z])?$/.test(symbol)) { toast("כתוב סימול באנגלית, למשל NVDA."); input.focus(); return; }
-      if (await edit("add", symbol)) input.value = "";
-    }}}, el("label", {for: "add"}, "הוספת מניה"), input, el("button", {class: "primary", type: "submit"}, "הוסף")),
-    ...(lists.length ? lists.map((one) => section(one.name || "הרשימה שלי", "", el("ul", {class: "mine"}, one.symbols.map((s) => s.split(":").pop()).filter((t) => !gone.has(t)).sort().map((t) =>
-      el("li", {}, listed(t, names.get(t)),
-        el("button", {class: "icon-button", type: "button", "aria-label": `הוצאת ${t} מהרשימה`, on: {click: () => remove(t)}}, icon("close"))))))) : [empty("אין עדיין רשימות", "הוסף מניה למעלה, והבוט יעקוב אחריה בזמן המסחר.")]));
+  const draw = () => {
+    const coming = [...edits].filter(([, e]) => e.what === "add").map(([t]) => t);
+    box.replaceChildren(
+      el("form", {class: "add", on: {submit: async (e) => {
+        e.preventDefault();
+        const symbol = input.value.trim().toUpperCase().replace("-", ".");
+        if (!/^[A-Z][A-Z0-9]{0,5}(?:\.[A-Z])?$/.test(symbol)) { toast("כתוב סימול באנגלית, למשל NVDA."); input.focus(); return; }
+        input.value = "";
+        if (has.has(symbol) && !edits.has(symbol)) { toast(`${symbol} כבר ברשימה`); return; }
+        const sent = edit("add", symbol);
+        draw();
+        input.focus();
+        if (!await sent) draw();
+      }}}, el("label", {for: "add"}, "הוספת מניה"), input, el("button", {class: "primary", type: "submit"}, "הוסף")),
+      coming.length ? section("בדרך לרשימה", el("span", {class: "small"}, "בערך דקה"), el("ul", {class: "mine coming"}, coming.map((t) => el("li", {}, listed(t, names.get(t)))))) : "",
+      ...(shown.length ? shown.map((one) => section(one.name || "הרשימה שלי", "", el("ul", {class: "mine"}, one.tickers.filter((t) => !(edits.has(t) && edits.get(t).what === "remove")).sort().map((t) =>
+        el("li", {}, listed(t, names.get(t)),
+          el("button", {class: "icon-button", type: "button", "aria-label": `הוצאת ${t} מהרשימה`, on: {click: () => remove(t)}}, icon("close"))))))) : [empty("אין עדיין רשימות", "הוסף מניה למעלה, והבוט יעקוב אחריה בזמן המסחר.")]));
+  };
   draw();
   return box;
 }
 
 // ------------------------------------------------------------------ a stock, and a question
+let range = 63;                                        // the chart's sessions, as last chosen
 const CHECKS = [["template", "במגמה עולה"], ["steady", "עולה ביציבות"], ["rs", "חזקה מ-80% מהשוק"], ["ud", "יותר מסחר בימי עלייה"], ["group", "בענף מוביל"]];
 const WAIT = "ta-waiting", WAIT_MS = 6 * 60000;
 export const waiting = {
@@ -236,7 +285,7 @@ function waitBox(match) {
 }
 
 export async function search() {
-  const [symbols_] = await Promise.all([maybe(file("symbols.json")), maybe(feed.refresh())]), symbols = symbols_ || [], results_ = el("ul", {class: "found", id: "found"});
+  const [symbols_] = await Promise.all([maybe(file("symbols.json")), maybe(feed.ready())]), symbols = symbols_ || [], results_ = el("ul", {class: "found", id: "found"});
   const input = el("input", {id: "find", name: "symbol", type: "search", autocomplete: "off", spellcheck: "false", enterkeyhint: "go", placeholder: "סימול או שם באנגלית, למשל NVDA…"});
   const find = () => {
     const text = input.value.trim().toUpperCase();
@@ -271,7 +320,8 @@ export async function search() {
 
 export async function stock({id}) {
   const symbol = decodeURIComponent(id).toUpperCase();
-  const [shard, snapshot] = await Promise.all([maybe(file(`stocks/${/^[A-Z]/.test(symbol) ? symbol[0] : "0"}.json`)), maybe(file("snapshot.json")), feed.refresh()]);
+  const [shard, snapshot, done] = await Promise.all([maybe(file(`stocks/${/^[A-Z]/.test(symbol) ? symbol[0] : "0"}.json`)), maybe(file("snapshot.json")), maybe(file("analyses.json")), feed.ready()]);
+  const written = done && done[symbol];
   const s = (shard || {})[symbol], entry = snapshot && snapshot.list && snapshot.list.entries.find((e) => e.ticker === symbol);
   const told = feed.all().filter((x) => x.kind !== "news" && mentions(x, symbol)).slice(0, 8);
   const stories_ = feed.all().filter((x) => x.kind === "news").flatMap(stories).filter((x) => mentions({html: x.head + "\n" + x.body.join("\n")}, symbol)).slice(0, 4);
@@ -282,22 +332,21 @@ export async function stock({id}) {
       button.disabled = true;
       try { await post("analyse", {symbol}); waiting.start({symbol}); wait.look(); } catch (error) { toast(error.message); }
       button.disabled = false;
-    }}}, "ניתוח טכני עכשיו"),
-    el("button", {type: "button", on: {click: async () => {
-      try { await post("list", {what: "add", symbol}); toast(`${symbol} בדרך לרשימה שלך. זה לוקח כדקה.`); } catch (error) { toast(error.message); }
-    }}}, icon("plus"), "לרשימה שלי"));
+    }}}, written ? "ניתוח מעודכן עכשיו" : "ניתוח טכני עכשיו"),
+    el("button", {type: "button", on: {click: () => edit("add", symbol)}}, icon("plus"), "לרשימה שלי"));
   if (!s) return el("div", {class: "stock"}, el("h2", {}, ticker(symbol)), el("p", {class: "note"}, "אין לבוט נתונים שמורים על המניה הזאת. אפשר לנסות לבקש ניתוח."), actions, wait);
   const pattern = (s.patterns || []).find((p) => p.direction !== "bearish"), levels = entry
     ? [{kind: "exit", value: entry.exit}, {kind: "level", value: entry.level}, {kind: "target", value: entry.target}]
     : pattern ? [{kind: "level", value: pattern.line}, {kind: "target", value: pattern.target}] : [];
   const chart = el("div", {}), ranges = [[21, "חודש"], [63, "3 חודשים"], [126, "חצי שנה"]];
-  const draw = (count) => chart.replaceChildren(stockChart(s, levels, count),
+  const draw = (count) => chart.replaceChildren(stockChart(s, levels, range = count),
     el("div", {class: "segments ranges", role: "group", "aria-label": "טווח"}, ranges.map(([n, name]) => el("button", {type: "button", "aria-pressed": String(n === count), on: {click: () => draw(n)}}, name))));
-  draw(63);
+  draw(range);
   const fact = (name, ...value) => el("div", {}, el("dt", {}, name), el("dd", {}, value));
   return el("div", {class: "stock"},
     el("div", {class: "stock-head"}, badge(symbol), el("div", {}, el("h2", {}, ticker(symbol)), el("p", {}, s.name || "", s.group ? el("span", {class: "small"}, s.group) : ""))),
     chart, actions, wait,
+    written ? section("הניתוח של הבוט", "", analysisOf(symbol, written)) : "",
     entry ? section("ברשימה של הבוט", "", el("p", {class: "reason"}, el("b", {}, entry.kind_he), entry.text ? `: ${entry.text}` : "", el("span", {class: "small"}, ` מאז ${shortDay(entry.since)}`)), rail(entry)) : "",
     (s.patterns || []).length ? section("תבניות בגרף", "", el("ul", {class: "patterns"}, s.patterns.map((p) => el("li", {},
       el("b", {}, p.name), el("span", {}, p.status === "breakout" ? `פרצה ב-${shortDay(p.day)}` : p.direction === "bearish" ? "בהתהוות, כלפי מטה" : "בהתהוות"),
@@ -322,7 +371,7 @@ const PUSH = [["live", "פריצות בזמן המסחר"], ["opp", "הזדמנ�
               ["market", "השוק: לפני הפתיחה, תנועות חדות וסיכומים"], ["analysis", "תשובות למה שביקשתי"], ["system", "תקלות בבוט"]];
 export async function settings() {
   const {settings: s, pushKey} = await get("settings"), state = await device.state();
-  const save = async (change) => { try { await post("settings", change); } catch (error) { toast(error.message); } };
+  const save = async (change) => { try { learn("settings", await post("settings", change)); } catch (error) { toast(error.message); } };
   const check = (name, on, change) => el("label", {class: "switch"}, el("span", {}, name), el("input", {type: "checkbox", role: "switch", checked: on, on: {change: (e) => change(e.target.checked)}}));
   const redraw = () => window.dispatchEvent(new Event("hashchange"));
   const act = (run) => async (e) => { e.currentTarget.disabled = true; try { await run(); } catch (error) { toast(error.message); } redraw(); };
@@ -351,7 +400,7 @@ export async function settings() {
 async function leave(how) {
   if (how === "logout") await device.turnOff().catch(() => {});
   await post(how);
-  feed.clear();
+  forget();
   waiting.end();
   if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage("forget");
 }

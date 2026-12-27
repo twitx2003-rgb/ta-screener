@@ -290,7 +290,8 @@ def test_a_new_list_version_holds_the_whole_list_to_the_rules(tmp_path, monkeypa
     stocks = {s: {"ticker": s.split(":")[1], "rs": 90, "industry": "Industry", "missing": []} for s in bars}
     flow.save(tmp_path, {"day": DAY.isoformat(), "passing": sorted(set(bars) - {"NASDAQ:OUT"}), "stocks": stocks})
     view = SimpleNamespace(day=DAY, stocks=pd.DataFrame({
-        "symbol": list(bars), "close": [float(b["close"].iloc[-1]) for b in bars.values()], "last_date": DAY.isoformat()}))
+        "symbol": list(bars), "close": [float(b["close"].iloc[-1]) for b in bars.values()], "last_date": DAY.isoformat()}),
+        detections=pd.DataFrame(columns=["symbol", "family", "status", "direction", "pattern"]))
     monkeypatch.setattr(web_data, "ScanRepository", lambda *a: SimpleNamespace(current=lambda: view))
     filling = {"kind": "ma20", "strict": False, "since": DAY.isoformat(), "text": "y", "level": "none"}
     monkeypatch.setattr(setups_list, "find_setups", lambda *a, **k: ({"NASDAQ:S1": filling}, {}))
@@ -320,12 +321,13 @@ def test_a_new_list_version_holds_the_whole_list_to_the_rules(tmp_path, monkeypa
     assert got["status"] == "synced" and got["others"] == 1                # the one put there by hand stays
     state = setups_list.read(tmp_path)
     by = {e["symbol"]: e for e in state["entries"]}
-    assert set(by) == {"NASDAQ:S0", "NASDAQ:S1", "NASDAQ:MID", "NASDAQ:HOT"}
+    # HOT was sent today at its line and ran far over it: not on the list (owner, 2026-12-27)
+    assert set(by) == {"NASDAQ:S0", "NASDAQ:S1", "NASDAQ:MID"}
     assert {e["symbol"]: e["reason"] for e in state["events"] if e["what"] == "removed"} == {
         "NASDAQ:OUT": "flow", "NASDAQ:FAR": "stretched"}
     assert by["NASDAQ:S0"]["text"].startswith("נשלחה") and by["NASDAQ:S1"]["text"].startswith("הזדמנות")
     assert by["NASDAQ:S1"]["kind"] == "opp" and by["NASDAQ:S1"]["level"] == "ma"    # a leader too: it keeps its exit
-    assert by["NASDAQ:HOT"]["kind"] == "alert" and by["NASDAQ:MID"]["kind"] == "flow"
+    assert by["NASDAQ:MID"]["kind"] == "flow"
     removed = next(args for name, args in calls if name == setups_list.REMOVE)
     assert sorted(removed["symbols"]) == ["NASDAQ:FAR", "NASDAQ:OUT"]
 

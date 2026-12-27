@@ -6,23 +6,33 @@ no price source is asked for anything, nothing is worked out twice.
     stocks/<letter>.json   every followed stock: closes of half a year, its place in the map, its
                            chart patterns
     symbols.json           [ticker, name] of all of them, for the search
+    analyses.json          the technical analysis of every stock on the lists (its chart: img/<day>/)
+    logos.json, logos/     the companies' logos (tascreen/market/logos.py)
 
 Only on the branch `app` of the private state repository (tascreen/appfeed.py).
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import math
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 import pandas as pd
 
 from . import appfeed, flow, followup, setups_list
+from .analyst import load_rules, writer
+from .analyst.chart import render
+from .analyst.facts import analyse
 from .market_hours import next_sessions, session_bounds
 from .store import Store
 from .web.data import ScanView
 from .web.labels import INDUSTRIES, SECTORS
+
+log = logging.getLogger(__name__)
 
 CLOSES = 126                       # half a year of sessions
 SPARK = 45                         # the small line beside a stock on the list
@@ -98,30 +108,77 @@ def _day(value: Any) -> str | None:
     return None if stamp is pd.NaT else stamp.date().isoformat()
 
 
-def bot_list(store: Store, view: ScanView, break_atr: float) -> dict[str, Any]:
+def bot_list(store: Store, view: ScanView, break_atr: float, line_pct: tuple[float, float] = (2.0, 2.0)) -> dict[str, Any]:
     """The bot's list: each stock with why it is there, its level, its exit (a close more than
-    `break_atr` ATRs under the level: setups_list.review) and its target."""
+    `break_atr` ATRs under the level: setups_list.review; none yet for one that waits under its
+    breakout line) and its target. First the ones at their breakout line (`at_line`: from
+    `line_pct`[0] % under it to `line_pct`[1] % over it), the nearest first; then the newest."""
     state = setups_list.read(store.root)
     names = dict(zip(view.stocks["symbol"], view.stocks["description"])) if "description" in view.stocks else {}
     entries = []
     for e in state.get("entries") or []:
         bars = _closes(store.read_bars(e["symbol"]), view.day)
         level, atr = e.get("watch"), e.get("atr")
-        has_level = e.get("level") != "none" and _num(level) is not None
+        has_level, waits = e.get("level") != "none" and _num(level) is not None, e.get("broke") is False
         one = {"symbol": e["symbol"], "ticker": e["symbol"].split(":")[-1], "name": _text(names.get(e["symbol"])),
                "kind": e.get("kind"), "kind_he": setups_list.KIND_HE.get(e.get("kind") or "", ""),
                "text": e.get("text"), "since": e.get("since"), "mine": bool(e.get("from_lists")),
                "target": _price(e.get("target")), "level": _price(level) if has_level else None,
-               "exit": _price(float(level) - break_atr * float(atr)) if has_level and _num(atr) is not None else None}
+               "exit": _price(float(level) - break_atr * float(atr)) if has_level and not waits and _num(atr) is not None else None}
         if bars is not None and len(bars) > 1:
             close = bars["close"].astype(float)
             one.update(close=_price(close.iloc[-1]), change=_num((close.iloc[-1] / close.iloc[-2] - 1) * 100),
                        spark=[_price(c) for c in close.tail(SPARK)])
+            if has_level and e.get("level") == "line":
+                one["from_line"] = _num((close.iloc[-1] / float(level) - 1) * 100)
+                one["at_line"] = -line_pct[0] <= one["from_line"] <= line_pct[1] or None
         entries.append({k: v for k, v in one.items() if v is not None})
     entries.sort(key=lambda e: (e.get("since") or "", e["ticker"]), reverse=True)
+    entries.sort(key=lambda e: (0, abs(e["from_line"])) if e.get("at_line") else (1, 0.0))
     left = [{"ticker": e["symbol"].split(":")[-1], "reason": setups_list.REASONS.get(e.get("reason"), "")}
             for e in state.get("events") or [] if e.get("what") == "removed"]
     return {"day": state.get("day"), "entries": entries, "left": left}
+
+
+def analyses(store: Store, view: ScanView, symbols: list[str], to_png: Callable[[str], bytes] | None,
+             workers: int = 4) -> tuple[dict[str, dict[str, Any]], dict[str, bytes]]:
+    """(ticker -> {"day", "parts", "image"}, the charts' files): the analysis of each of `symbols` as
+    the $SYMBOL one, but in the program's own words (writer.plain): no model, so it is there for all
+    of them. One that fails is left out, and one whose chart fails goes without it."""
+    names = dict(zip(view.stocks["symbol"], view.stocks["description"])) if "description" in view.stocks else {}
+    rules = load_rules()
+
+    def one(symbol: str) -> tuple[str, dict[str, Any], bytes | None] | None:
+        try:
+            bars = _closes(store.read_bars(symbol), view.day)
+            if bars is None or len(bars) < 60:
+                return None
+            analysis = analyse(bars, symbol)
+            written = writer.plain(analysis, rules=rules, name=_text(names.get(symbol)))
+            parts = [{"part": p["part"], "signal": p["signal"], "title": p["title"], "text": p["text"]} for p in written["parts"]]
+        except Exception as exc:  # noqa: BLE001 - one stock never stops the rest
+            log.warning("the analysis of %s failed: %s", symbol, type(exc).__name__)
+            return None
+        png = None
+        if to_png is not None:
+            try:
+                cited = {c for p in written["parts"] for c in p["cites"]}
+                png = to_png(render(bars, analysis, name=written["name"], cited=cited))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("the chart of %s failed: %s", symbol, type(exc).__name__)
+        return symbol.split(":")[-1], {"day": analysis.last_day, "parts": parts}, png
+
+    out, files = {}, {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for found in pool.map(one, dict.fromkeys(symbols)):
+            if found is None:
+                continue
+            ticker, text, png = found
+            if png:
+                text["image"] = f"img/{view.day.isoformat()}/{hashlib.sha256(png).hexdigest()[:16]}.png"
+                files[text["image"]] = png
+            out[ticker] = text
+    return out, files
 
 
 def _group(g: dict[str, Any]) -> dict[str, Any]:
@@ -158,7 +215,7 @@ def results(store: Store, target: date, benchmark: str) -> dict[str, Any]:
 
 
 def build(store: Store, view: ScanView, *, benchmark: str, break_atr: float,
-          now: datetime | None = None) -> dict[str, bytes]:
+          now: datetime | None = None, line_pct: tuple[float, float] = (2.0, 2.0)) -> dict[str, bytes]:
     """path -> content of every file of the night."""
     snap = flow.read(store.root, view.day.isoformat())
     every = stocks(store, view, snap)
@@ -169,7 +226,7 @@ def build(store: Store, view: ScanView, *, benchmark: str, break_atr: float,
                 "sessions": [[t.astimezone(timezone.utc).isoformat() for t in session_bounds(d, MARKET_TZ)]
                              for d in [view.day, *next_sessions(view.day, SESSIONS_AHEAD)]],
                 "breadth": _num(above[known].mean() * 100, 0) if known.any() else None,
-                "list": bot_list(store, view, break_atr), "flow": money(snap),
+                "list": bot_list(store, view, break_atr, line_pct), "flow": money(snap),
                 "results": results(store, view.day, benchmark)}
     files: dict[str, Any] = {"snapshot.json": snapshot,
                              "symbols.json": [[t, x.get("name") or ""] for t, x in sorted(every.items())]}
@@ -177,6 +234,19 @@ def build(store: Store, view: ScanView, *, benchmark: str, break_atr: float,
         files.setdefault(f"stocks/{shard(ticker)}.json", {})[ticker] = one
     return {p: json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
             for p, data in files.items()}
+
+
+def first(files: dict[str, bytes]) -> list[str]:
+    """The stocks the app shows first: the bot's list, the money flow, what was sent."""
+    snapshot = json.loads(files["snapshot.json"])
+    return [x["ticker"] for part in (snapshot["list"]["entries"], snapshot["list"]["left"], (snapshot["flow"] or {}).get("stocks") or [],
+                                     snapshot["results"]["items"]) for x in part]
+
+
+def by_size(files: dict[str, bytes]) -> list[str]:
+    every = {t: one.get("cap") or 0 for path, data in files.items() if path.startswith("stocks/")
+             for t, one in json.loads(data).items()}
+    return sorted(every, key=lambda t: -every[t])
 
 
 def shard(ticker: str) -> str:

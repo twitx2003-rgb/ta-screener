@@ -107,6 +107,10 @@ def _request(method: str, url: str, token: str, body: dict | None = None) -> tup
         raise ProviderError(f"the lists' repository did not answer ({type(exc).__name__})") from None
 
 
+class Moved(ProviderError):
+    """Another edit was saved in between: read again."""
+
+
 class Remote:
     """`lists.json` on its branch. `request` replaces the network in tests."""
 
@@ -134,6 +138,8 @@ class Remote:
         if sha:
             body["sha"] = sha                       # refused (409) if someone else wrote since
         status, _ = self.request("PUT", f"{API}/contents/{FILE}", self.token, body)
+        if status in (409, 422):
+            raise Moved(f"the lists were not saved (GitHub {status})")
         if status not in (200, 201):
             raise ProviderError(f"the lists were not saved (GitHub {status})")
 

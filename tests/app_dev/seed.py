@@ -65,16 +65,21 @@ def stocks() -> dict[str, dict]:
 
 def snapshot(every: dict[str, dict]) -> dict:
     entries = []
-    for n, (t, kind) in enumerate([("NVLT", "alert"), ("KSTL", "opp"), ("GLSS", "breakout"), ("DUNE", "ma20"), ("VELA", "flow"), ("CLDR", "retest"), ("RDGE", "ma150"), ("ORCA", "pick")]):
+    for n, (t, kind) in enumerate([("NVLT", "line"), ("KSTL", "opp"), ("GLSS", "breakout"), ("DUNE", "ma20"), ("VELA", "flow"), ("CLDR", "retest"), ("RDGE", "ma150"), ("ORCA", "pick")]):
         s, spread = every[t], [0.035, 0.062, 0.018, 0.044, 0, 0.027, 0.05, 0.071][n]
-        words = {"alert": "נשלחה כהתראת פריצה בזמן המסחר", "opp": "נשלחה כהזדמנות: חזרה לממוצע עולה", "breakout": "פרצה משולש עולה, במחזור גבוה פי 1.8 מהרגיל",
+        words = {"line": "ממש מתחת לקו הפריצה של משולש עולה", "alert": "נשלחה כהתראת פריצה בזמן המסחר", "opp": "נשלחה כהזדמנות: חזרה לממוצע עולה", "breakout": "פרצה משולש עולה, במחזור גבוה פי 1.8 מהרגיל",
                  "ma20": "נתמכה בממוצע 20 וחזרה לעלות", "flow": "מובילה בזרימת הכסף (מפת השבוע)", "retest": "חזרה לקו שנפרץ והחזיקה מעליו", "ma150": "נתמכה בממוצע 150",
                  "pick": "נבחרה בדוח הערב"}
         e = {"symbol": s["symbol"], "ticker": t, "name": s["name"], "kind": kind, "kind_he": setups_list.KIND_HE[kind], "text": words[kind],
              "since": (NIGHT - timedelta(days=[0, 0, 0, 3, 4, 5, 6, 7][n])).isoformat(), "mine": n == 6, "close": s["close"], "change": s["change"], "spark": s["closes"][-45:]}
         if spread:
             e.update(level=round(s["close"] * (1 - spread * 0.6), 2), exit=round(s["close"] * (1 - spread), 2), target=round(s["close"] * (1.05 + spread), 2))
+        if n in (0, 2):                       # at the line: one under it, one just over
+            e.update(level=round(s["close"] * (1.012 if n == 0 else 0.994), 2), from_line=-1.19 if n == 0 else 0.6, at_line=True)
+        if n == 0:
+            del e["exit"]                     # it waits: no exit yet
         entries.append(e)
+    entries.sort(key=lambda e: not e.get("at_line"))
     group = lambda name, r: {"name": name, "r63": r, "flow": 0.01, "quadrant": "leading"}  # noqa: E731
     done = [("NVLT", "live", 0, None, 4.2), ("KSTL", "opp", 0, None, 1.1), ("GLSS", "pick", 3, "target", 11.6), ("DUNE", "opp", 4, None, 3.4), ("CLDR", "live", 5, None, -0.8),
             ("RDGE", "opp", 9, None, 2.7), ("BRKN", "live", 11, "exit", -4.9), ("PLMR", "pick", 13, "exit", -3.6)]
@@ -95,6 +100,53 @@ def pictures() -> dict[str, bytes]:
         bars, record = shapes._detect(knots, pattern)
         out[name] = alerts.default_png(alerts.pattern_chart(bars, record))
     return out
+
+
+def logos(app: Path) -> dict[str, str]:
+    """Made-up marks for most of the companies, through the real tile()."""
+    from tascreen.market.logos import tile
+
+    shapes_ = ['<circle cx="50" cy="50" r="40" fill="{c}"/>', '<path d="M10 90L50 10l40 80z" fill="{c}"/>',
+               '<rect width="100" height="100" fill="{c}"/><path d="M20 50h60M50 20v60" stroke="#fff" stroke-width="14"/>',
+               '<path d="M0 40h200v20H0z" fill="{c}"/><path d="M40 20h30v60H40z" fill="{c}"/>']
+    colours, out = ["#D9480F", "#1864AB", "#2B8A3E", "#862E9C", "#0B7285", "#C92A2A", "#FFFFFF"], {}
+    (app / "logos").mkdir(parents=True, exist_ok=True)
+    for i, (ticker, _, _) in enumerate(NAMES):
+        if i % 6 == 5:
+            out[ticker] = ""
+            continue
+        body = shapes_[i % 4].replace("{c}", colours[i % 7])
+        png = tile(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {200 if i % 4 == 3 else 100} 100">{body}</svg>'.encode())
+        if png is None:
+            continue
+        out[ticker] = hashlib.sha256(png).hexdigest()[:16]
+        (app / f"logos/{out[ticker]}.png").write_bytes(png)
+    return out
+
+
+def analyses(app: Path) -> dict[str, dict]:
+    """The analyses of the stocks on the list, by the real program on made-up bars."""
+    import tempfile
+    from types import SimpleNamespace
+
+    import pandas as pd
+    import synth
+
+    from tascreen.store import Store
+
+    with tempfile.TemporaryDirectory() as folder:
+        store, wanted = Store(Path(folder)), ["NVLT", "KSTL", "GLSS", "DUNE", "VELA", "CLDR", "RDGE"]
+        for i, t in enumerate(wanted):
+            knots = [(0, 60 + i), (70, 80 + i), (95, 74 + i), (150, 98 + i), (175, 90 + i), (205, 104 + i), (222, 97 + i), (259, 106 + i * 1.3)]
+            bars = synth.from_knots(knots, noise=0.6, wiggle=0.8)
+            store.write_bars("NASDAQ:" + t, bars.assign(symbol="NASDAQ:" + t))
+        day = bars["timestamp"].iloc[-1].date()
+        view = SimpleNamespace(day=day, stocks=pd.DataFrame({"symbol": ["NASDAQ:" + t for t in wanted], "description": [n for t in wanted for x, n, _ in NAMES if x == t]}))
+        found, charts = appdata.analyses(store, view, list(view.stocks["symbol"]), alerts.default_png)
+    for path, png in charts.items():
+        (app / path).parent.mkdir(parents=True, exist_ok=True)
+        (app / path).write_bytes(png)
+    return found
 
 
 def messages(every: dict[str, dict]) -> list[tuple[datetime, str, str, list[str], bool]]:
@@ -140,7 +192,9 @@ def main(out: Path) -> None:
                                 "lists/lists.json": {"lists": [{"name": "Watchlist", "symbols": ["NASDAQ:NVLT", "NASDAQ:RDGE", "NASDAQ:DUNE", "NYSE:MRDN", "NYSE:SLTE"]}]}}
     for t, one in every.items():
         files.setdefault(f"app/stocks/{appdata.shard(t)}.json", {})[t] = one
+    files["app/logos.json"] = logos(app)
     shots = pictures()
+    files["app/analyses.json"] = analyses(app)
     days: dict[str, list] = {}
     for at, kind, text, names, private in sorted(messages(every), key=lambda m: m[0]):
         day, paths = f"{at:%Y-%m-%d}", []

@@ -344,6 +344,21 @@ def item(post: Post, pick_: dict, *, with_image: bool = False) -> str:
     return text
 
 
+APP_FROM = 3                 # the app shows the picks from this importance up, sent to the group or not
+
+
+def for_app(state: dict[str, Any], since: int) -> list[dict[str, Any]]:
+    """The day log's picks since `since`, for the owner's app (appfeed.Feed.fill)."""
+    out = []
+    for r in state.get("day_log") or []:
+        if not isinstance(r, dict) or int(r.get("at", 0)) < since or r.get("importance", 0) < APP_FROM \
+                or not (r.get("url") and r.get("summary_he")):
+            continue
+        post = Post(id=str(r.get("id", "")), author=str(r.get("author", "")), text="", url=str(r["url"]), created_at="")
+        out.append({"at": datetime.fromtimestamp(int(r["at"]), timezone.utc), "url": post.url, "html": item(post, r)})
+    return out
+
+
 # --- what a picture shows ------------------------------------------------------------------
 
 IMAGE_SYSTEM = agent_prompt("chart-reader")   # tascreen/agents/chart-reader.md
