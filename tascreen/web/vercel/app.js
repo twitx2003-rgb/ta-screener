@@ -8,7 +8,9 @@
 // notifications (_app/push.js) when a runner says there is a new message.
 "use strict";
 const auth = require("./_app/auth.js");
+const listing = require("./_app/lists.js");
 const push = require("./_app/push.js");
+const {quotes} = require("./_app/quotes.js");
 const store = require("./_app/store.js");
 
 const WORKFLOWS = "https://api.github.com/repos/twitx2003-rgb/ta-screener/actions/workflows/";
@@ -21,7 +23,8 @@ const DEFAULTS = {
 };
 const DAY = /^\d{4}-\d\d-\d\d$/;
 const IMAGE = /^(?:img\/\d{4}-\d\d-\d\d|logos)\/[0-9a-f]{16}\.png$/;
-const FILE = /^(?:snapshot|symbols|logos|analyses|stocks\/[A-Z0])\.json$/;
+const FILE = /^(?:snapshot|symbols|quotes|logos|analyses|stocks\/[A-Z0])\.json$/;
+const QUOTES_MAX = 60;
 const AT_ONCE = 30;                                     // stocks in one edit (market/lists.py)
 const TICKER = /^[A-Z][A-Z0-9]{0,5}(?:[.-][A-Z])?$/;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -135,7 +138,12 @@ const READS = {
     if (q.fresh) cache.delete("lists");
     const data = await cached("lists", 5, async () =>
       await store.json(k.state, "lists.json", "lists") || await store.json(k.state, "data/lists.json", "main"));
-    return [200, {lists: ((data || {}).lists || []).map((l) => ({name: l.name || "", symbols: l.symbols || []}))}];
+    return [200, listing.shown(data)];
+  },
+  async quotes(k, q) {
+    const tickers = [...new Set(String(q.symbols || "").split(","))].filter((t) => TICKER.test(t)).slice(0, QUOTES_MAX);
+    if (!tickers.length) return [400, {error: "symbols"}];
+    return [200, {quotes: await cached("quotes " + tickers.join(), 45, () => quotes(tickers))}];
   },
   async settings(k) {
     const s = await settingsOf(k, true);
@@ -182,10 +190,38 @@ const WRITES = {
     if (question.length < 4 || question.length > 300) return [400, {error: "question", message: "כתוב שאלה של עד 300 תווים."}];
     return dispatch(k, "ask.yml", {question, chat: "app", message: ""});
   },
+  // the owner's lists, changed at once (_app/lists.js). A ticker the bot's data does not know is
+  // looked up by a workflow, which also makes the analysis of a stock that has none.
   async list(k, body) {
-    const symbols = (Array.isArray(body.symbols) ? body.symbols : []).map((s) => String(s).toUpperCase());
-    if (!symbols.length || symbols.length > AT_ONCE || !symbols.every((s) => TICKER.test(s)) || !["add", "remove"].includes(body.what)) return [400, {error: "symbol", message: "זה לא סימול של מניה."}];
-    return dispatch(k, "lists.yml", {text: (body.what === "add" ? "הוסף " : "הסר ") + symbols.join(" ")});
+    let edit = body, unknown = [], bare = [];
+    if (body.what === "add" && Array.isArray(body.tickers)) {
+      const tickers = [...new Set(body.tickers.map((s) => String(s).toUpperCase()))];
+      if (!tickers.length || tickers.length > AT_ONCE || !tickers.every((s) => TICKER.test(s))) return [400, {error: "symbol", message: "זה לא סימול של מניה."}];
+      const known = await Promise.all(tickers.map(async (t) => {
+        const path = `stocks/${t[0]}.json`, shard = await cached("file " + path, 120, () => store.json(k.state, path));
+        return ((shard || {})[t] || {}).symbol;
+      }));
+      unknown = tickers.filter((_, i) => !known[i]);
+      edit = {...body, symbols: known.filter(Boolean)};
+      const done = await cached("file analyses.json", 15, () => store.json(k.state, "analyses.json")) || {};
+      bare = edit.symbols.filter((s) => !done[s.split(":")[1]]);
+    }
+    try {
+      let saved = null;
+      if (edit.what !== "add" || edit.symbols.length) {
+        const first = await store.json(k.state, "lists.json", "lists") ? null : await store.json(k.state, "data/lists.json", "main");
+        saved = await store.update(k.state, "lists.json", (before) => listing.change(before || first, edit), "lists", "lists edited in the app");
+        cache.set("lists", {value: saved, until: Date.now() + 5000});
+      }
+      if (unknown.length || bare.length) {
+        const [status, answer] = await dispatch(k, "lists.yml", {text: JSON.stringify({list: String(body.list), add: unknown, analyse: bare})});
+        if (status !== 202 && unknown.length) return [status, answer];
+      }
+      return [200, {...(saved ? listing.shown(saved) : (await READS.lists(k, {}))[1]), coming: unknown}];
+    } catch (error) {
+      if (error instanceof listing.Refused) return [400, {error: "list", message: error.message}];
+      throw error;
+    }
   },
   // every device: their cookies stop, and the notifications too
   async "logout-all"(k) {

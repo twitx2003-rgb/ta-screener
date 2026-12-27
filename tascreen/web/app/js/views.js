@@ -1,6 +1,6 @@
 // The screens. Each gets its parameters and returns an element; `main.js` puts it on the page.
-import {slides} from "./swipe.js";
-import {again, feed, file, forget, get, imageUrl, learn, post} from "./api.js";
+import * as lists from "./lists.js";
+import {feed, file, forget, get, imageUrl, learn, post} from "./api.js";
 import {bars, dayTrack, marketNow, marketWords, rail, spark, stockChart} from "./charts.js";
 import {badge, clock, dayKey, dayName, el, icon, isNumber, move, num, percent, price, shortDay, ticker, toast} from "./dom.js";
 import {device} from "./push.js";
@@ -156,7 +156,7 @@ function segments(mine) {
     el("a", {href: "#/list", "aria-current": mine ? null : "true"}, "של הבוט"), el("a", {href: "#/list?mine=1", "aria-current": mine ? "true" : null}, "שלי"));
 }
 export async function list({query}) {
-  if (query.get("mine")) return el("div", {}, segments(true), await myLists());
+  if (query.get("mine")) return lists.screen(segments(true));
   const [snapshot, done] = await Promise.all([maybe(file("snapshot.json")), maybe(file("analyses.json"))]), data = snapshot && snapshot.list;
   if (!data || !data.entries.length) return el("div", {}, segments(false), empty("הרשימה עוד ריקה", "הבוט מעדכן אותה כל לילה אחרי דוח הערב."));
   const near = data.entries.filter((e) => e.at_line), rest = data.entries.filter((e) => !e.at_line), cards = (some) => el("ul", {class: "cards"}, some.map((e) => card(e, done)));
@@ -185,79 +185,6 @@ function analysisOf(symbol, a) {
 }
 function readAnalysis(symbol, a) {
   const box = el("details", {class: "read", on: {toggle: () => { if (box.open && box.children.length === 1) box.append(analysisOf(symbol, a)); }}}, el("summary", {}, "הניתוח של ", ticker(symbol)));
-  return box;
-}
-
-// The bot changes the lists, in about a minute; the screen shows the change at once and looks for it.
-// A new stock's analysis comes a minute after it.
-const edits = new Map(), expected = new Map(), EDIT_MS = 5 * 60000;           // symbol -> {what, at}; symbol -> when it was added
-const AT_ONCE = 30, SYMBOL = /^[A-Z][A-Z0-9]{0,5}(?:\.[A-Z])?$/;
-let looking = 0;
-function lookAgain() {
-  clearTimeout(looking);
-  looking = setTimeout(async () => {
-    await Promise.all([again("lists"), expected.size ? again("file", {path: "analyses.json"}) : null]);
-    for (const [symbol, at] of expected) if (Date.now() - at > EDIT_MS) expected.delete(symbol);
-    if (edits.size || expected.size) lookAgain();
-  }, 20000);
-}
-async function edit(what, symbols) {
-  const mine = {what, at: Date.now()}, many = symbols.length > 1;
-  for (const s of symbols) edits.set(s, mine);
-  toast(what === "add" ? (many ? `${symbols.length} מניות בדרך לרשימה` : `${symbols[0]} בדרך לרשימה`) : `${symbols[0]} יצאה מהרשימה`);
-  try {
-    await post("list", {what, symbols});
-    for (const s of symbols) { if (what === "add") expected.set(s, mine.at); else expected.delete(s); }
-    lookAgain();
-    return true;
-  } catch (error) {
-    for (const s of symbols) if (edits.get(s) === mine) edits.delete(s);
-    toast(error.message);
-    return false;
-  }
-}
-async function myLists() {
-  const box = el("div", {}), [{lists}, symbols, done] = await Promise.all([get("lists"), maybe(file("symbols.json")), maybe(file("analyses.json"))]);
-  const names = new Map(symbols || []), shown = lists.map((one) => ({name: one.name, tickers: one.symbols.map((s) => s.split(":").pop())}));
-  for (const [t, a] of Object.entries(done || {})) if (a.stock && a.stock.name && !names.get(t)) names.set(t, a.stock.name);
-  const has = new Set(shown.flatMap((one) => one.tickers));
-  for (const [symbol, e] of edits) if ((e.what === "add") === has.has(symbol) || Date.now() - e.at > EDIT_MS) edits.delete(symbol);
-  for (const symbol of expected.keys()) if (done && done[symbol]) expected.delete(symbol);
-  const input = el("input", {id: "add", name: "symbol", type: "text", dir: "ltr", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", placeholder: "NVDA, AMD…", maxlength: 200, "aria-describedby": "add-help"});
-  const remove = (symbol) => {
-    const mine = {what: "remove", at: Date.now()};
-    edits.set(symbol, mine);
-    draw();
-    const timer = setTimeout(async () => { if (edits.get(symbol) === mine && !await edit("remove", [symbol])) draw(); }, 5000);     // time to undo
-    toast(`${symbol} תצא מהרשימה`, {name: "ביטול", run: () => { clearTimeout(timer); edits.delete(symbol); draw(); }});
-  };
-  const leaves = (t) => edits.has(t) && edits.get(t).what === "remove";
-  const draw = () => {
-    const coming = [...edits].filter(([, e]) => e.what === "add").map(([t]) => t);
-    const full = shown.map((one) => ({name: one.name, tickers: one.tickers.filter((t) => !leaves(t)).sort()})).filter((one) => one.tickers.length);
-    box.replaceChildren(
-      el("form", {class: "add", on: {submit: async (e) => {
-        e.preventDefault();
-        const wanted = [...new Set(input.value.toUpperCase().replaceAll("-", ".").replaceAll("$", "").split(/[\s,;]+/).filter(Boolean))], bad = wanted.find((t) => !SYMBOL.test(t));
-        if (!wanted.length || bad) { toast(bad ? `${bad} הוא לא טיקר. כתוב באנגלית, למשל NVDA.` : "כתוב טיקר באנגלית, למשל NVDA."); input.focus(); return; }
-        if (wanted.length > AT_ONCE) { toast(`אפשר להוסיף עד ${AT_ONCE} מניות בבת אחת.`); return; }
-        const fresh = wanted.filter((t) => !has.has(t) || edits.has(t));
-        input.value = "";
-        if (!fresh.length) { toast(wanted.length > 1 ? "כולן כבר ברשימה" : `${wanted[0]} כבר ברשימה`); return; }
-        const sent = edit("add", fresh);
-        draw();
-        input.focus();
-        if (!await sent) draw();
-      }}}, el("label", {for: "add"}, "הוספת מניות לפי טיקר"), input, el("button", {class: "primary", type: "submit"}, "הוסף"),
-      el("p", {class: "small", id: "add-help"}, "אפשר כמה יחד, עם רווח או פסיק ביניהן.")),
-      coming.length ? section("בדרך לרשימה", el("span", {class: "small"}, "בערך דקה"), el("ul", {class: "mine coming"}, coming.map((t) => el("li", {}, listed(t, names.get(t)))))) : "",
-      ...(full.length ? full.map((one) => section(one.name || "הרשימה שלי", "", el("ul", {class: "mine"}, one.tickers.map((t) =>
-        el("li", {}, slides(el("div", {class: "slide"}, listed(t, names.get(t)),
-          el("button", {class: "icon-button", type: "button", "aria-label": `הוצאת ${t} מהרשימה`, on: {click: () => remove(t)}}, icon("close")),
-          done && done[t] ? readAnalysis(t, done[t]) : el("p", {class: "small"}, expected.has(t) ? "הניתוח בהכנה, עוד דקה או שתיים." : "הניתוח יגיע בעדכון הלילה.")), () => remove(t))))))) : coming.length ? [] : [empty("הרשימה ריקה", "כתוב טיקר למעלה. הבוט יעקוב אחרי המניה בזמן המסחר ויכין לה ניתוח.")]),
-    );
-  };
-  draw();
   return box;
 }
 
@@ -347,7 +274,7 @@ export async function stock({id}) {
       try { await post("analyse", {symbol}); waiting.start({symbol}); wait.look(); } catch (error) { toast(error.message); }
       button.disabled = false;
     }}}, written ? "ניתוח מעודכן עכשיו" : "ניתוח טכני עכשיו"),
-    el("button", {type: "button", on: {click: () => edit("add", [symbol])}}, icon("plus"), "לרשימה שלי"));
+    el("button", {type: "button", on: {click: () => lists.into(symbol)}}, icon("plus"), "לרשימות שלי"));
   if (!s) return el("div", {class: "stock"}, el("h2", {}, ticker(symbol)), el("p", {class: "note"}, "אין לבוט נתונים שמורים על המניה הזאת. אפשר לנסות לבקש ניתוח."), actions, wait);
   const pattern = (s.patterns || []).find((p) => p.direction !== "bearish"), levels = entry
     ? [{kind: "exit", value: entry.exit}, {kind: "level", value: entry.level}, {kind: "target", value: entry.target}]

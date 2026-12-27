@@ -17,7 +17,7 @@ def _files(tmp_path):
 def test_every_file_of_the_night(tmp_path):
     store, view, day = _files(tmp_path)
     files = appdata.build(store, view, benchmark="AMEX:SPY", break_atr=0.5)
-    assert {"snapshot.json", "symbols.json", "stocks/H.json", "stocks/D.json"} == set(files)
+    assert {"snapshot.json", "symbols.json", "quotes.json", "stocks/H.json", "stocks/D.json"} == set(files)
     snapshot = json.loads(files["snapshot.json"])
     assert snapshot["day"] == day.isoformat() and len(snapshot["sessions"]) == appdata.SESSIONS_AHEAD + 1
     assert snapshot["sessions"][0][0] < snapshot["sessions"][0][1] and snapshot["list"]["entries"] == [] and snapshot["flow"] is None
@@ -26,6 +26,7 @@ def test_every_file_of_the_night(tmp_path):
     assert hs["low"] <= hs["close"] <= hs["high"] and set(hs["averages"]) == {"20", "50", "150"}
     assert any(p["name"] and p["line"] for p in hs["patterns"] + json.loads(files["stocks/D.json"])["DB"]["patterns"])
     assert [t for t, _ in json.loads(files["symbols.json"])] == ["DB", "HS"]
+    assert json.loads(files["quotes.json"])["HS"] == [hs["close"], hs["change"]]
 
 
 def test_the_exit_of_a_listed_stock(tmp_path, monkeypatch):

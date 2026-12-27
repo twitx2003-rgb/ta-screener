@@ -806,7 +806,7 @@ def _app_logos(settings, store, feed, files: dict, most: int) -> dict:
     return {f"logos_{k}": v for k, v in done.items()}
 
 
-APP_ANALYSES = 120          # the owner's lists, then the bot's whole (setups_list.max_size)
+APP_ANALYSES = 240          # the owner's lists, then the bot's whole (setups_list.max_size)
 
 
 def _app_analyses(settings, store, view, feed, files: dict) -> dict:
@@ -1184,6 +1184,8 @@ def ci_list(settings) -> int:
         bots, _ = remote.read("main", "data/setups_list.json")
         listed: dict = {}
         new: list[str] = []
+        # from the app (web/vercel/app.js): {"list": its id, "add": tickers, "analyse": symbols}
+        asked = json.loads(text) if text.startswith("{") else {}
 
         def resolve(ticker: str) -> str | None:
             if not listed:
@@ -1196,23 +1198,29 @@ def ci_list(settings) -> int:
             data, version = remote.read()
             if data is None:                 # the first edit starts from TradingView's last copy
                 data, version = (remote.read("main", "data/lists.json")[0] or {}), ""
-            reply, changed = lists.answer(text, list(data.get("lists") or []), settings.watchlist.id, resolve=resolve,
-                                          bot_symbols=[e["symbol"] for e in (bots or {}).get("entries") or []])
+            if asked:
+                reply, changed, new = lists.app_add(list(data.get("lists") or []), str(asked.get("list") or ""),
+                                                    [str(t) for t in asked.get("add") or []], settings.watchlist.id, resolve)
+            else:
+                reply, changed = lists.answer(text, list(data.get("lists") or []), settings.watchlist.id, resolve=resolve,
+                                              bot_symbols=[e["symbol"] for e in (bots or {}).get("entries") or []])
             if changed is None:
                 break
             try:
-                remote.write({"lists": changed}, version)
+                remote.write({**data, "lists": changed}, version)
                 had = {s for one in data.get("lists") or [] for s in one.get("symbols") or []}
-                new = [s for one in changed for s in one["symbols"] if s not in had]
+                new = new or [s for one in changed for s in one["symbols"] if s not in had]
                 break
             except lists.Moved:
                 if attempt == 7:
                     raise
                 time.sleep(random.uniform(0.5, 2.0) * (attempt + 1))
+        new = list(dict.fromkeys([*new, *(str(s) for s in asked.get("analyse") or [])]))
         if new and os.environ.get("LISTS_ADDED"):       # for the next step, --app-added
             Path(os.environ["LISTS_ADDED"]).write_text(json.dumps({s: listed.get(s.split(":")[-1], ("", ""))[1] for s in new}),
                                                        encoding="utf-8")
-        bot.send(reply)
+        if reply:                            # the app shows its own edits: only what was not found
+            bot.send(reply)
     except (ScreenerError, OSError, KeyError, ValueError) as exc:
         log.exception("the list message failed")
         print(f"list: failed ({type(exc).__name__})")
@@ -2228,6 +2236,8 @@ def _holdings(settings, store, client, day) -> list[str]:
             lambda session: watchlist.fetch(session, cfg.id, settings.tradingview.rate_limit_delays))
     except (ScreenerError, OSError, TimeoutError, ExceptionGroup) as exc:
         log.warning("the watchlist was not read: %s", type(exc).__name__)
+        if "no such list" in str(exc):       # the owner deleted it in the app: nothing to follow
+            return []
         return list(kept.get("symbols") or [])
     watchlist.write(store.root, {"id": cfg.id, "name": name, "symbols": symbols, "day": day.isoformat()})
     return symbols

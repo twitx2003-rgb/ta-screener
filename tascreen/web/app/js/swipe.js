@@ -11,6 +11,7 @@ export function swipe({bar, view, viewer, before, back}) {
   let start = null, drag = null, giveUp = 0;
 
   function begin() {
+    if (document.querySelector("dialog.sheet[open]")) return false;
     if (viewer.open) { drag = {moves: [viewer], viewer: true}; viewer.classList.add("dragged"); return true; }
     const page = before();
     if (!page) return false;

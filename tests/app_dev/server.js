@@ -25,11 +25,11 @@ function say(text) {
 function github(url, options) {
   const u = new URL(url), run = /workflows\/([\w.]+)\/dispatches$/.exec(u.pathname);
   if (run) {
-    const {inputs} = JSON.parse(options.body);
+    const {inputs} = JSON.parse(options.body), asked = (inputs.text || "").startsWith("{") ? JSON.parse(inputs.text) : null;
     requests.push([run[1], inputs]);
     if (run[1] === "analyst.yml") setTimeout(() => say(scene.analysis.replace("{t}", inputs.symbol)), 3000);
     if (run[1] === "lists.yml") setTimeout(() => {
-      const file = path.join(data, "lists/lists.json"), all = JSON.parse(fs.readFileSync(file, "utf8")), [what, ...some] = inputs.text.split(" "), one = all.lists[0];
+      const file = path.join(data, "lists/lists.json"), all = JSON.parse(fs.readFileSync(file, "utf8")), [what, ...some] = asked ? ["הוסף", ...asked.add] : inputs.text.split(" "), one = all.lists.find((l) => asked && l.id === asked.list) || all.lists[0];
       one.symbols = what === "מחק" ? [] : one.symbols.filter((s) => !some.includes(s.split(":")[1])).concat(what === "הוסף" ? some.map((t) => "NASDAQ:" + t) : []);
       keep(file, JSON.stringify(all));
     }, 1500);
@@ -44,6 +44,11 @@ function github(url, options) {
 }
 global.fetch = async (url, options = {}) => {
   if (String(url).startsWith("https://api.github.com/")) return github(url, options);
+  const chart = /finance\/chart\/([A-Z.-]+)\?/.exec(url);         // a made-up price: the last close and a little
+  if (chart) {
+    const file = path.join(data, `app/stocks/${chart[1][0]}.json`), one = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8"))[chart[1]] : null;
+    return one ? answer(200, JSON.stringify({chart: {result: [{meta: {regularMarketPrice: Math.round(one.close * 101) / 100, chartPreviousClose: one.close, regularMarketTime: Math.round(now() / 1000)}}]}})) : answer(404);
+  }
   throw new Error("the development server has no network");
 };
 const app = require(path.join(site, "api/app.js")), auth = require(path.join(site, "api/_app/auth.js"));

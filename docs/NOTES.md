@@ -275,11 +275,16 @@ read the section you need here.
   before shows underneath (`main.js` keeps the last ones as they stood). Every address carries its number in
   `history.state.n`, so back never leaves the app. Charts and sideways strips keep their own drag, but for
   the screen's edge; an open picture closes.
-- The owner's list (owner, 2026-12-27: "delete all the stocks, let me add by tickers, and they will have an
-  analysis"): several tickers in one edit; a drag of a row from the left to the right (`swipe.js`, `slides`) takes
-  it out, with time to undo; "מחק הכל", written in the owner's group (no button in the app), leaves one empty list, and the branch `lists` keeps the old ones in its history. After an addition `lists.yml` makes
-  the new stocks' analyses at once (`run.py --app-added`: a year and more of daily bars, `writer.plain`, no
-  model), also of a stock the scan does not cover, whose screen comes with its analysis ("stock").
+- The owner's lists, "exactly as in TradingView" (owner, 2026-12-27; `js/lists.js`): one list at a time under
+  its name, last price and change, sorting, sections ("###NAME" among the symbols, as TradingView keeps them;
+  `lists.without_sections` for everybody else), seven flag colours ("flags" beside "lists"), moving by a
+  handle, a drag of a row from the left to the right deletes it (`swipe.js`, `slides`), lists made, renamed,
+  copied and deleted. The app's function writes `lists.json` itself (`_app/lists.js`; its history on the
+  branch `lists` keeps the old ones); `lists.yml` is started only for a ticker outside the bot's data and for
+  a stock without an analysis (`run.py --app-added`: daily bars, `writer.plain`, no model).
+  Prices: `quotes.json` of the night, then Yahoo's (`_app/quotes.js`) once a minute while the list is open.
+  Not there: alerts per stock, columns to choose, sharing, lists on TradingView itself.
+  In the owner's group: "מחק הכל", or "מחק הכל חוץ מ: A, B" with the lists that stay.
 - Logos: `market/logos.py`, from Finnhub's profiles, 150 new ones a night (`app.yml` by hand: all).
 - News: beside what is sent, every pick of importance 3 up (`xnews.for_app`, `Feed.fill`), silent.
 - To try it: `tests/app_dev/` (made-up companies; the real function over a folder that plays GitHub).

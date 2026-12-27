@@ -26,16 +26,16 @@ async function json(token, path, branch = "app") {
 }
 
 // read, change, write; again when somebody wrote in between. `change` returns null: nothing to do.
-async function update(token, path, change) {
+async function update(token, path, change, branch = "app", message = "app settings") {
   for (let attempt = 0; attempt < 5; attempt++) {
-    const answer = await fetch(`${API}/contents/${path}?ref=app`,
+    const answer = await fetch(`${API}/contents/${path}?ref=${branch}`,
                                {headers: headers(token, JSON_TYPE), signal: AbortSignal.timeout(15000)});
     if (answer.status !== 200 && answer.status !== 404) throw new StoreError(`GitHub ${answer.status}`);
     const file = answer.status === 200 ? await answer.json() : null;
     const before = file ? JSON.parse(Buffer.from(file.content, "base64").toString("utf8")) : null;
     const after = change(before);
     if (after === null) return before;
-    const body = {message: "app settings", branch: "app", content: Buffer.from(JSON.stringify(after)).toString("base64")};
+    const body = {message, branch, content: Buffer.from(JSON.stringify(after)).toString("base64")};
     if (file) body.sha = file.sha;
     const saved = await fetch(`${API}/contents/${path}`, {method: "PUT", headers: headers(token, JSON_TYPE),
                                                           body: JSON.stringify(body), signal: AbortSignal.timeout(15000)});

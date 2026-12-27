@@ -20,20 +20,24 @@ const crypto = require("crypto"), dir = process.argv[2], token = process.argv[3]
 const app = require(dir + "/app.js"), auth = require(dir + "/_app/auth.js"), push = require(dir + "/_app/push.js");
 const env = {TELEGRAM_BOT_TOKEN: token + "\n", STATE_REPO_TOKEN: "state", GH_DISPATCH_TOKEN: "dispatch"};
 const NOW = 1798560000000;                             // 2026-12-29 16:00 UTC, 18:00 in Israel
-const files = {}, calls = [], pushes = [];
+const files = {}, calls = [], pushes = [], charts = [];
 let conflict = 0, gone = "";
 const answer = (status, body = "") => new Response(status === 204 ? null : body, {status});
 global.fetch = async (url, o = {}) => {
   const u = new URL(url);
+  if (u.hostname === "query1.finance.yahoo.com") {
+    charts.push(u.pathname.split("/").pop());
+    return charts.at(-1) === "BRK-B" ? answer(200, JSON.stringify({chart: {result: [{meta: {regularMarketPrice: 51, chartPreviousClose: 50, regularMarketTime: 1798559000}}]}})) : answer(404);
+  }
   if (u.hostname !== "api.github.com") {
     pushes.push({url, auth: o.headers.Authorization, size: o.body.length});
     return answer(url === gone ? 410 : 201);
   }
   if (u.pathname.endsWith("/dispatches")) { calls.push([u.pathname.split("/").at(-2), JSON.parse(o.body).inputs, o.headers.Authorization]); return answer(204); }
-  const name = u.pathname.split("/contents/")[1];
+  const name = u.pathname.split("/contents/")[1], branch = o.method === "PUT" ? JSON.parse(o.body).branch : "";
   if (o.method === "PUT") {
     if (conflict-- > 0) { files["app:" + name] = JSON.stringify({generation: 1, news: "off"}); return answer(409); }
-    files["app:" + name] = Buffer.from(JSON.parse(o.body).content, "base64").toString();
+    files[branch + ":" + name] = Buffer.from(JSON.parse(o.body).content, "base64").toString();
     return answer(200, "{}");
   }
   const body = files[u.searchParams.get("ref") + ":" + name];
@@ -72,11 +76,27 @@ const phone = (host, n = 1) => { const e = crypto.createECDH("prime256v1"); e.ge
   for (const path of ["devices.json", "settings.json", "../x", "stocks/N.json/../../devices.json", "stocks/N.json"]) out.paths.push((await ask("GET", "file", {q: {path}}))[0]);
   for (const path of ["devices.json", "img/2026-12-29/../../devices.json", "img/2026-12-29/0123456789abcdef.png", "logos/0123456789abcdef.png", "logos/../devices.json"]) out.paths.push((await ask("GET", "image", {q: {path}}))[0]);
   files["app:logos/0123456789abcdef.png"] = "png"; out.logo = (await ask("GET", "image", {q: {path: "logos/0123456789abcdef.png"}}))[0];
-  files["main:data/lists.json"] = JSON.stringify({lists: [{name: "a", symbols: ["X:Y"], more: 1}]});
+  files["main:data/lists.json"] = JSON.stringify({lists: [{id: 7, name: "a", symbols: ["X:Y"], more: 1}]});
   out.lists = (await ask("GET", "lists"))[1];
-  for (const [op, b] of [["analyse", {symbol: "nvda"}], ["analyse", {symbol: "NV; rm"}], ["ask", {question: "  why is\nit up? "}], ["ask", {question: "x"}], ["list", {what: "add", symbols: ["BRK.B", "ko"]}], ["list", {what: "drop", symbols: ["AMD"]}], ["list", {what: "add", symbols: ["AMD", "x; rm"]}], ["constructor", {}]])
+  for (const [op, b] of [["analyse", {symbol: "nvda"}], ["analyse", {symbol: "NV; rm"}], ["ask", {question: "  why is\nit up? "}], ["ask", {question: "x"}], ["constructor", {}]])
     (out.writes = out.writes || []).push((await ask("POST", op, {b}))[0]);
-  out.calls = calls;
+  out.calls = [...calls];
+  // the owner's lists: the first change starts from the last copy, on the branch of the lists
+  files["app:stocks/B.json"] = JSON.stringify({"BRK.B": {symbol: "NYSE:BRK.B"}}); files["app:analyses.json"] = "{}"; calls.length = 0;
+  const change = async (b) => { const [status, data] = await ask("POST", "list", {b}); return [status, status === 200 ? data : null]; };
+  const made = (await change({what: "create", name: "  Two\n#words "}))[1].lists[1];
+  out.lists2 = {made: made.name, saved: JSON.parse(files["lists:lists.json"]).lists[0]};
+  out.added = (await change({what: "add", list: made.id, tickers: ["brk.b", "TINY"]}))[1];
+  out.listCalls = calls.map((c) => [c[0], JSON.parse(c[1].text)]); out.madeId = made.id;
+  await change({what: "section", list: made.id, name: "Banks", at: 0}); await change({what: "add", list: made.id, symbols: ["X:Y"], at: 1});
+  await change({what: "order", list: made.id, symbols: ["X:Y", "NOT:IN", "###Banks"]}); await change({what: "retitle", list: made.id, from: "###Banks", name: "Funds"});
+  await change({what: "flag", symbol: "X:Y", colour: "red"}); await change({what: "flag", symbol: "X:Y", colour: "blue"}); await change({what: "copy", list: made.id});
+  await change({what: "remove", list: "7", symbols: ["X:Y"]});
+  out.after = (await change({what: "rename", list: "7", name: "b"}))[1];
+  out.deleted = (await change({what: "delete", list: "7"}))[1].lists.map((l) => l.name);
+  out.refused = [];
+  for (const b of [{what: "add", list: "7", symbols: ["A:B"]}, {what: "add", list: made.id, tickers: ["x; rm"]}, {what: "add", list: made.id, symbols: ["<b>"]}, {what: "flag", symbol: "X:Y", colour: "red;"}, {what: "rename", list: made.id, name: " "}, {what: "drop"}, {}]) out.refused.push((await change(b))[0]);
+  out.quotes = [(await ask("GET", "quotes", {q: {symbols: "BRK.B,ZZZ,../x"}}))[1], charts.sort(), (await ask("GET", "quotes", {q: {symbols: ""}}))[0]];
   // settings: only what is known, and again when somebody wrote in between
   conflict = 1;
   out.saved = (await ask("POST", "settings", {b: {kinds: {opp: false, evil: true}, generation: 9, quiet: {on: true, from: "25:00", to: "08:00"}}}))[1].settings;
@@ -96,7 +116,7 @@ const phone = (host, n = 1) => { const e = crypto.createECDH("prime256v1"); e.ge
   out.pushes = pushes.map((p) => [new URL(p.url).hostname, p.auth.startsWith("vapid t="), p.size > 100]);
   const s = app.merged({news: "important", quiet: {on: true, from: "23:30", to: "07:30"}, kinds: {opp: false}}), at = (h) => Date.UTC(2026, 11, 29, h - 2, 0);
   out.wanted = [[{kind: "live"}, 18], [{kind: "opp"}, 18], [{kind: "news", level: 2}, 18], [{kind: "news", level: 3}, 18], [{kind: "live"}, 2], [{kind: "analysis"}, 2], [{kind: "news", level: 3}, 24]].map(([m, h]) => app.wanted(s, m, at(h)));
-  const other = good; await ask("POST", "logout-all"); out.after = [(await ask("GET", "settings"))[0], files["app:devices.json"]];
+  const other = good; await ask("POST", "logout-all"); out.ended = [(await ask("GET", "settings"))[0], files["app:devices.json"]];
   console.log("RESULT " + JSON.stringify(out));
 })();
 """
@@ -127,20 +147,19 @@ def test_nobody_without_the_cookie_gets_anything(result):
     assert result["codes"] == [401, 401, 401, 401, 200] and result["noHeader"] == 403
     assert result["cookie"] == "__Host-ta=X; Path=/; Max-Age=15552000; HttpOnly; Secure; SameSite=Strict"
     assert result["forged"] == 401 and result["late"] == 401 and result["renewed"]
-    assert result["after"] == [401, "[]"]
+    assert result["ended"] == [401, "[]"]
 
 
 def test_what_may_be_read(result):
     assert result["feed"] == [2, 1, 0]
     assert result["paths"] == [400, 400, 400, 400, 200, 404, 404, 404, 404, 404] and result["logo"] == 200
-    assert result["lists"] == {"lists": [{"name": "a", "symbols": ["X:Y"]}]}
+    assert result["lists"] == {"lists": [{"id": "7", "name": "a", "symbols": ["X:Y"]}], "flags": {}}
 
 
 def test_what_may_be_asked_for(result):
-    assert result["writes"] == [202, 400, 202, 400, 202, 400, 400, 404]
+    assert result["writes"] == [202, 400, 202, 400, 404]
     assert result["calls"] == [["analyst.yml", {"symbol": "NVDA", "chat": "app", "quiet": ""}, "Bearer dispatch"],
-                               ["ask.yml", {"question": "why is it up?", "chat": "app", "message": ""}, "Bearer dispatch"],
-                               ["lists.yml", {"text": "הוסף BRK.B KO"}, "Bearer dispatch"]]
+                               ["ask.yml", {"question": "why is it up?", "chat": "app", "message": ""}, "Bearer dispatch"]]
     saved = result["saved"]
     assert saved["news"] == "off" and saved["kinds"]["opp"] is False and "evil" not in saved["kinds"]      # what the other wrote stays
     assert saved["quiet"] == {"on": True, "from": "23:30", "to": "08:00"}
@@ -152,3 +171,19 @@ def test_the_phones(result):
     assert result["left"] == ["https://web.push.apple.com/2"]                   # the phone that is gone is forgotten
     assert all(p[1] and p[2] for p in result["pushes"]) and len(result["pushes"]) == 4
     assert result["wanted"] == [True, False, False, True, False, True, False]
+
+
+def test_the_owners_lists_are_changed_at_once(result):
+    made = result["madeId"]
+    assert result["lists2"] == {"made": "Two words", "saved": {"id": "7", "name": "a", "symbols": ["X:Y"], "more": 1}}
+    assert result["added"]["lists"][1]["symbols"] == ["NYSE:BRK.B"] and result["added"]["coming"] == ["TINY"]
+    assert result["listCalls"] == [["lists.yml", {"list": made, "add": ["TINY"], "analyse": ["NYSE:BRK.B"]}]]
+    first, second, copy = result["after"]["lists"]
+    assert first == {"id": "7", "name": "b", "symbols": []}
+    assert second["symbols"] == copy["symbols"] == ["X:Y", "###Funds", "NYSE:BRK.B"] and copy["id"] != made
+    assert result["after"]["flags"] == {"X:Y": "blue"} and result["deleted"] == ["Two words", copy["name"]]
+    assert result["refused"] == [400] * 7
+
+
+def test_prices_for_the_list_on_the_screen(result):
+    assert result["quotes"] == [{"quotes": {"BRK.B": [51, 2, 1798559000]}}, ["BRK-B", "ZZZ"], 400]

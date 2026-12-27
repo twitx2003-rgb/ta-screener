@@ -121,7 +121,7 @@ function signIn() {
 // New data came behind a screen: draw it again, but never under a finger, over a word half typed,
 // or over something the owner opened.
 let touching = false, waits = false, due = 0;
-const inUse = () => touching || drags.busy() || $("viewer").open || view.querySelector("details[open]")
+const inUse = () => touching || drags.busy() || $("viewer").open || $("sheet").open || view.querySelector("details[open]")
   || [...view.querySelectorAll("input[type=text], input[type=search], textarea")].some((x) => x.value) || (document.activeElement && /^(SELECT|INPUT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.id !== "add");
 function redraw(after = 60) {
   clearTimeout(due);

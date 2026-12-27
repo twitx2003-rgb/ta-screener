@@ -237,7 +237,8 @@ def build(store: Store, view: ScanView, *, benchmark: str, break_atr: float,
                 "list": bot_list(store, view, break_atr, line_pct), "flow": money(snap),
                 "results": results(store, view.day, benchmark)}
     files: dict[str, Any] = {"snapshot.json": snapshot,
-                             "symbols.json": [[t, x.get("name") or ""] for t, x in sorted(every.items())]}
+                             "symbols.json": [[t, x.get("name") or ""] for t, x in sorted(every.items())],
+                             "quotes.json": {t: [x["close"], x.get("change")] for t, x in sorted(every.items())}}
     for ticker, one in sorted(every.items()):
         files.setdefault(f"stocks/{shard(ticker)}.json", {})[ticker] = one
     return {p: json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()

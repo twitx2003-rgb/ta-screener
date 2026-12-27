@@ -66,7 +66,7 @@ export async function get(op, query) {
 export const again = (op, query) => behind(renew(op, query));
 export function learn(op, change) {                  // what the phone itself has just changed
   const have = memory.get(address(op));
-  if (have) { have.data = {...have.data, ...change}; have.text = JSON.stringify(have.data); }
+  if (have) { have.data = {...have.data, ...change}; have.text = JSON.stringify(have.data); have.at = Date.now(); }
 }
 export const file = (path) => get("file", {path});
 export const imageUrl = (path) => (/^https:\/\/cdn\.bsky\.app\//.test(path) ? path : /^(?:img|logos)\//.test(path)

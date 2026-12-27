@@ -83,7 +83,7 @@ def import_rest(root: Path, payload: dict[str, Any], bots_id: str, managed: set[
             have = {str(one.get("id")) for one in data.get("lists") or []}
             new = [one for one in _read_json(snapshot_path(root)).get("lists") or [] if one["id"] not in have]
             if new:
-                remote.write({"lists": [*(data.get("lists") or []), *new]}, version)
+                remote.write({**data, "lists": [*(data.get("lists") or []), *new]}, version)
     for wl in payload.get("watchlists") or []:
         if isinstance(wl, dict) and str(wl.get("id")) == bots_id:
             hand = [s for s in wl.get("symbols") or []
@@ -160,6 +160,11 @@ def remote_from_environment() -> Remote | None:
 
 
 # ----------------------------------------------------------------- what the client reads
+def without_sections(lists: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The lists' stocks alone: the app keeps a section's heading among them, as "###NAME"."""
+    return [{**one, "symbols": [s for s in one.get("symbols") or [] if not s.startswith("###")]} for one in lists]
+
+
 class Lists:
     def __init__(self, root: Path, remote: Remote | None = None):
         self.root, self.remote = Path(root), remote
@@ -174,10 +179,10 @@ class Lists:
             try:
                 data, _ = self.remote.read()
                 if data is not None:
-                    return list(data.get("lists") or [])
+                    return without_sections(data.get("lists") or [])
             except ProviderError as exc:
                 log.warning("%s; using the last saved copy", exc)
-        return list(_read_json(snapshot_path(self.root)).get("lists") or [])
+        return without_sections(_read_json(snapshot_path(self.root)).get("lists") or [])
 
     def _bot(self) -> dict[str, Any]:
         return _read_json(bot_path(self.root))
@@ -230,6 +235,22 @@ def command(text: str) -> tuple[str, list[str]]:
     return "help", []
 
 
+def app_add(lists: list[dict[str, Any]], list_id: str, tickers: list[str], main_id: str,
+            resolve: Callable[[str], str | None]) -> tuple[str, list[dict[str, Any]] | None, list[str]]:
+    """Tickers the app could not name by itself, into the list they were typed in: (what to say
+    about those that do not exist, the changed lists or None, the new symbols)."""
+    found = {t: resolve(t) for t in tickers[:MAX_AT_ONCE] if _TICKER.match(t)}
+    changed = [{**one, "symbols": list(one.get("symbols") or [])} for one in lists]
+    into = next((one for one in changed if str(one.get("id")) == list_id), None)
+    if into is None:
+        into = {"id": list_id or str(main_id), "name": "הרשימה שלי", "symbols": []}
+        changed.append(into)
+    new = [s for s in found.values() if s and s not in into["symbols"]]
+    into["symbols"] += new
+    unknown = [t for t, s in found.items() if s is None]
+    return (f"לא מצאתי מניה אמריקאית כזו: {', '.join(unknown)}" if unknown else ""), changed if new else None, new
+
+
 def _plain(name: str) -> str:
     return "".join(c for c in name.casefold() if c.isalnum())
 
@@ -247,6 +268,7 @@ def answer(text: str, lists: list[dict[str, Any]], main_id: str, *, resolve: Cal
     if what == "help":
         return HELP, None
     if what == "show":
+        lists = without_sections(lists)
         parts = [f"📋 {one.get('name') or 'הרשימה שלי'} ({len(one.get('symbols') or [])}):\n"
                  + (", ".join(sorted(s.split(":")[-1] for s in one.get("symbols") or [])) or "ריקה") for one in lists]
         if bot_symbols:
@@ -267,7 +289,7 @@ def answer(text: str, lists: list[dict[str, Any]], main_id: str, *, resolve: Cal
                 return "אין רשימות אחרות למחוק.", None
             return (f"✅ נמחקו {len(gone)} רשימות. נשארו: " + ", ".join(str(one.get("name") or "") for one in changed if id(one) in stay),
                     [one for one in changed if id(one) in stay])
-        count = len({s for one in changed for s in one["symbols"]})
+        count = len({s for one in without_sections(changed) for s in one["symbols"]})
         if not count:
             return "הרשימה כבר ריקה.", None
         main = next((one for one in changed if str(one.get("id")) == str(main_id)), {})

@@ -516,6 +516,17 @@ def test_a_list_message_end_to_end(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("time.sleep", lambda s: None)
     github.before_save.append(lambda: github.files[("lists", "lists.json")]["lists"][0]["symbols"].insert(0, "NASDAQ:AMD"))
     assert run.ci_list(settings) == 0 and saved_now() == ["NASDAQ:AMD", "NASDAQ:NVDA"]
+    # from the app: a ticker it did not know, into its list, beside a section and a flag that stay
+    mine = github.files[("lists", "lists.json")]
+    mine["flags"], mine["lists"][0]["symbols"] = {"NASDAQ:AMD": "red"}, ["###Chips", "NASDAQ:AMD"]
+    told = len(said)
+    event.write_text(json.dumps({"inputs": {"text": json.dumps({"list": "170201612", "add": ["NVDA"], "analyse": ["NASDAQ:AMD"]})}}), encoding="utf-8")
+    assert run.ci_list(settings) == 0 and saved_now() == ["###Chips", "NASDAQ:AMD", "NASDAQ:NVDA"] and len(said) == told
+    assert github.files[("lists", "lists.json")]["flags"] == {"NASDAQ:AMD": "red"}
+    assert set(json.loads((tmp_path / "added.json").read_text())) == {"NASDAQ:NVDA", "NASDAQ:AMD"}
+    event.write_text(json.dumps({"inputs": {"text": json.dumps({"list": "170201612", "add": ["ZZZZ"]})}}), encoding="utf-8")
+    assert run.ci_list(settings) == 0 and "ZZZZ" in said[-1][1]
+    assert lists.Lists(tmp_path, lists.Remote("t", github)).owners()[0]["symbols"] == ["NASDAQ:AMD", "NASDAQ:NVDA"]
     printed = capsys.readouterr().out
     assert "list: changed" in printed and "NVDA" not in printed               # the log is public
     assert lists.Lists(tmp_path, lists.Remote("t", github)).get("170201612")["symbols"][-1] == "NASDAQ:NVDA"

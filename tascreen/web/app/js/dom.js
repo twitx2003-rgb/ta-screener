@@ -19,7 +19,8 @@ const ICONS = {
   today: "M4 13h3l3-8 4 14 3-6h3", alerts: "M3 14h7M14 14h7M3 20l5-5 4 3 7-13M15 5h4v4", list: "M4 6h16M4 12h16M4 18h10",
   news: "M5 4h14v16H5zM8.500 8h7M8.500 12h7M8.500 16h4", stock: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5",
   gear: "M4 7h5M13 7h7M4 17h9M17 17h3M11 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM15 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
-  back: "M9 5l7 7-7 7", close: "M6 6l12 12M18 6L6 18", plus: "M12 5v14M5 12h14", out: "M9 7h8v8M17 7L7 17", bell: "M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4",
+  back: "M9 5l7 7-7 7", close: "M6 6l12 12M18 6L6 18", open: "M6 9l6 6 6-6", more: "M5 12h.01M12 12h.01M19 12h.01", grip: "M5 9h14M5 15h14",
+  pen: "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3", bin: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5", copy: "M9 9h11v11H9zM15 9V4H4v11h5", flag: "M6 21V4h12l-3 4 3 4H6", plus: "M12 5v14M5 12h14", out: "M9 7h8v8M17 7L7 17", bell: "M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4",
   yes: "M5 13l4 4L19 7", no: "M7 7l10 10M17 7L7 17",
 };
 export const icon = (name) => svg("svg", {viewBox: "0 0 24 24", class: "icon", "aria-hidden": "true"}, svg("path", {d: ICONS[name]}));
