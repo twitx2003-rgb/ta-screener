@@ -161,6 +161,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="GitHub Actions: save the night's data for the owner's app (app.yml)")
     parser.add_argument("--ci-list", action="store_true",
                         help="GitHub Actions (lists.yml): the owner's message about his own lists")
+    parser.add_argument("--app-added", metavar="FILE",
+                        help="GitHub Actions (lists.yml): the analysis of the stocks the owner has just added")
     parser.add_argument("--switch-now", action="store_true",
                         help="GitHub Actions (switch.yml): move to our own price sources today")
     parser.add_argument("--refetch-now", action="store_true",
@@ -804,7 +806,7 @@ def _app_logos(settings, store, feed, files: dict, most: int) -> dict:
     return {f"logos_{k}": v for k, v in done.items()}
 
 
-APP_ANALYSES = 120          # the bot's list whole (setups_list.max_size), then the owner's lists
+APP_ANALYSES = 120          # the owner's lists, then the bot's whole (setups_list.max_size)
 
 
 def _app_analyses(settings, store, view, feed, files: dict) -> dict:
@@ -819,8 +821,10 @@ def _app_analyses(settings, store, view, feed, files: dict) -> dict:
     except (ScreenerError, OSError) as exc:
         log.warning("the owner's lists were not read: %s", type(exc).__name__)
         own = []
-    wanted = list(dict.fromkeys([*ours, *own]))[:APP_ANALYSES]
-    found, pictures = appdata.analyses(store, view, wanted, alerts.default_png)
+    wanted = list(dict.fromkeys([*own, *ours]))[:APP_ANALYSES]
+    before = feed.branch.read("analyses.json", feed.branch.head()) or {}
+    names = {x["stock"]["symbol"]: x["stock"].get("name") or "" for x in before.values() if x.get("stock")}
+    found, pictures = appdata.analyses(store, view, wanted, alerts.default_png, names=names)
     text = json.dumps(found, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     feed.branch.write({**pictures, "analyses.json": text})
     return {"analyses": len(found), "analysis_charts": len(pictures)}
@@ -1179,6 +1183,7 @@ def ci_list(settings) -> int:
             return 0
         bots, _ = remote.read("main", "data/setups_list.json")
         listed: dict = {}
+        new: list[str] = []
 
         def resolve(ticker: str) -> str | None:
             if not listed:
@@ -1197,17 +1202,72 @@ def ci_list(settings) -> int:
                 break
             try:
                 remote.write({"lists": changed}, version)
+                had = {s for one in data.get("lists") or [] for s in one.get("symbols") or []}
+                new = [s for one in changed for s in one["symbols"] if s not in had]
                 break
             except lists.Moved:
                 if attempt == 7:
                     raise
                 time.sleep(random.uniform(0.5, 2.0) * (attempt + 1))
+        if new and os.environ.get("LISTS_ADDED"):       # for the next step, --app-added
+            Path(os.environ["LISTS_ADDED"]).write_text(json.dumps({s: listed.get(s.split(":")[-1], ("", ""))[1] for s in new}),
+                                                       encoding="utf-8")
         bot.send(reply)
     except (ScreenerError, OSError, KeyError, ValueError) as exc:
         log.exception("the list message failed")
         print(f"list: failed ({type(exc).__name__})")
         return 1
     print("list: " + ("changed" if changed is not None else "answered"))
+    return 0
+
+
+def app_added(settings, path: str) -> int:
+    """`--app-added` (lists.yml, after the list was saved): the stocks the owner has just added get
+    their analysis in the app at once, not only after the night (owner, 2026-12-27: "and they will
+    have an analysis"). Daily bars from our own source, the program's own words, no model. The
+    file holds {symbol: name}; the log gets counts only."""
+    import os
+    import tempfile
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from tascreen import alerts, appdata, appfeed
+    from tascreen.bars import BarsJob
+    from tascreen.market import logos
+    from tascreen.market.companies import Finnhub
+    from tascreen.store import Store
+
+    try:
+        names = {str(k): str(v) for k, v in json.loads(Path(path).read_text(encoding="utf-8")).items()}
+        feed = appfeed.from_environment()
+        if feed is None:
+            print("added: off")
+            return 0
+        with tempfile.TemporaryDirectory() as folder:       # this runner has none of the state
+            store, client = Store(Path(folder)), make_market(settings)
+            job = BarsJob(store, settings.bars, settings.market, settings.tradingview.rate_limit_delays)
+            for symbol in names:
+                try:
+                    client.with_session(lambda session, s=symbol: job.update_symbol(session, s))
+                except Exception as exc:  # noqa: BLE001 - one stock never stops the rest
+                    log.warning("an added stock's bars were not read: %s", type(exc).__name__)
+            view = SimpleNamespace(day=job.target, stocks=pd.DataFrame({"symbol": []}))
+            found, pictures = appdata.analyses(store, view, list(names), alerts.default_png, names=names)
+        if found:
+            feed.branch.write(pictures, lambda head: {"analyses.json": json.dumps(
+                {**(feed.branch.read("analyses.json", head) or {}), **found},
+                ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()})
+        key = (os.environ.get("FINNHUB_API_KEY") or "").strip()
+        if key:
+            logos.refresh(feed.branch, [s.split(":")[-1] for s in names], Finnhub(key).logo, most=len(names),
+                          today=datetime.now(timezone.utc).date())
+    except (ScreenerError, OSError, KeyError, ValueError) as exc:
+        log.exception("the added stocks' analyses failed")
+        print(f"added: failed ({type(exc).__name__})")
+        return 1
+    print(f"added: {len(names)} analyses={len(found)} charts={len(pictures)}")
     return 0
 
 
@@ -2893,6 +2953,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = (
         (args.app_data, lambda: app_data(settings)),
         (args.ci_list, lambda: ci_list(settings)),
+        (args.app_added, lambda: app_added(settings, args.app_added)),
         (args.prices_check, lambda: prices_check(settings)),
         (args.switch_now, lambda: switch_now(settings)),
         (args.refetch_now, lambda: refetch_now(settings)),

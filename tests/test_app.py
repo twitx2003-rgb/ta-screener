@@ -74,7 +74,7 @@ const phone = (host, n = 1) => { const e = crypto.createECDH("prime256v1"); e.ge
   files["app:logos/0123456789abcdef.png"] = "png"; out.logo = (await ask("GET", "image", {q: {path: "logos/0123456789abcdef.png"}}))[0];
   files["main:data/lists.json"] = JSON.stringify({lists: [{name: "a", symbols: ["X:Y"], more: 1}]});
   out.lists = (await ask("GET", "lists"))[1];
-  for (const [op, b] of [["analyse", {symbol: "nvda"}], ["analyse", {symbol: "NV; rm"}], ["ask", {question: "  why is\nit up? "}], ["ask", {question: "x"}], ["list", {what: "add", symbol: "BRK.B"}], ["list", {what: "drop", symbol: "AMD"}], ["constructor", {}]])
+  for (const [op, b] of [["analyse", {symbol: "nvda"}], ["analyse", {symbol: "NV; rm"}], ["ask", {question: "  why is\nit up? "}], ["ask", {question: "x"}], ["list", {what: "add", symbols: ["BRK.B", "ko"]}], ["list", {what: "drop", symbols: ["AMD"]}], ["list", {what: "add", symbols: ["AMD", "x; rm"]}], ["constructor", {}]])
     (out.writes = out.writes || []).push((await ask("POST", op, {b}))[0]);
   out.calls = calls;
   // settings: only what is known, and again when somebody wrote in between
@@ -137,10 +137,10 @@ def test_what_may_be_read(result):
 
 
 def test_what_may_be_asked_for(result):
-    assert result["writes"] == [202, 400, 202, 400, 202, 400, 404]
+    assert result["writes"] == [202, 400, 202, 400, 202, 400, 400, 404]
     assert result["calls"] == [["analyst.yml", {"symbol": "NVDA", "chat": "app", "quiet": ""}, "Bearer dispatch"],
                                ["ask.yml", {"question": "why is it up?", "chat": "app", "message": ""}, "Bearer dispatch"],
-                               ["lists.yml", {"text": "הוסף BRK.B"}, "Bearer dispatch"]]
+                               ["lists.yml", {"text": "הוסף BRK.B KO"}, "Bearer dispatch"]]
     saved = result["saved"]
     assert saved["news"] == "off" and saved["kinds"]["opp"] is False and "evil" not in saved["kinds"]      # what the other wrote stays
     assert saved["quiet"] == {"on": True, "from": "23:30", "to": "08:00"}

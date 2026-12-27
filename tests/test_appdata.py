@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+import synth
 from scan_setup import RULES, _setup
 from tascreen import appdata, setups_list
 from tascreen.web.data import ScanRepository
@@ -67,3 +68,38 @@ def test_every_listed_stock_has_its_analysis(tmp_path):
 
     found, charts = appdata.analyses(store, view, symbols[:1], broken)
     assert found["DB"]["parts"] and "image" not in found["DB"] and charts == {}          # the words come anyway
+
+
+def test_an_added_stock_gets_its_analysis_at_once(tmp_path, monkeypatch, capsys):
+    import run
+    from tascreen import alerts, appfeed
+    from tascreen.bars import BarsJob
+    from tascreen.config import load_settings
+
+    wrote, bars = {}, synth.from_knots([(0, 60), (90, 90), (130, 80), (259, 110)], noise=0.5, wiggle=0.5)
+
+    class Branch:
+        def read(self, path, at):
+            return {"OLD": {"day": "2026-01-02", "parts": []}}
+
+        def write(self, files, change):
+            wrote.update(files, **change("head"))
+
+    def update(self, session, symbol):
+        if symbol == "NYSE:NONE":
+            raise OSError("no such stock")
+        self.store.write_bars(symbol, bars.assign(symbol=symbol))
+
+    monkeypatch.setattr(appfeed, "from_environment", lambda: type("Feed", (), {"branch": Branch()})())
+    monkeypatch.setattr(run, "make_market", lambda settings: type("Client", (), {"with_session": lambda self, work: work(None)})())
+    monkeypatch.setattr(BarsJob, "update_symbol", update)
+    monkeypatch.setattr(BarsJob, "target", bars["timestamp"].iloc[-1].date(), raising=False)
+    monkeypatch.setattr(alerts, "default_png", lambda svg: svg.encode())
+    monkeypatch.delenv("FINNHUB_API_KEY", raising=False)
+    (tmp_path / "added.json").write_text(json.dumps({"NASDAQ:TINY": "Tiny Works", "NYSE:NONE": ""}), encoding="utf-8")
+    assert run.app_added(load_settings(), str(tmp_path / "added.json")) == 0
+    found = json.loads(wrote["analyses.json"])
+    assert set(found) == {"OLD", "TINY"} and found["TINY"]["parts"] and found["TINY"]["image"] in wrote
+    assert found["TINY"]["stock"]["name"] == "Tiny Works" and len(found["TINY"]["stock"]["closes"]) > 100     # its screen too
+    out = capsys.readouterr().out
+    assert "added: 2 analyses=1 charts=1" in out and "TINY" not in out                                       # the log is public

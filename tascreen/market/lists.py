@@ -205,15 +205,18 @@ class Lists:
 _SHOW = re.compile(r"^/?(?:רשימה|הרשימה|הרשימות|רשימות|list|lists)\s*[?!.]*$", re.IGNORECASE)
 _ADD = re.compile(r"^(?:/?(?:הוסף|תוסיף|להוסיף|add)\s+|\+\s*)(.+)$", re.IGNORECASE | re.DOTALL)
 _REMOVE = re.compile(r"^(?:/?(?:הסר|תסיר|להסיר|מחק|תמחק|remove|delete)\s+|-\s*)(.+)$", re.IGNORECASE | re.DOTALL)
+_CLEAR = re.compile(r"^/?(?:מחק|תמחק|הסר|תסיר|נקה|תנקה|רוקן)\s+(?:את\s+)?(?:הכל|הכול|כל\s+(?:ה?מניות|ה?רשימות?))\s*[!.]*$")
 _TICKER = re.compile(r"^\$?((?:[A-Z]{2,8}:)?[A-Z][A-Z0-9]{0,5}(?:[.\-][A-Z])?)$")
 MAX_AT_ONCE = 30
 
 
 def command(text: str) -> tuple[str, list[str]]:
-    """("show" | "add" | "remove" | "help", the tickers) of a message."""
+    """("show" | "add" | "remove" | "clear" | "help", the tickers) of a message."""
     text = text.strip()
     if _SHOW.match(text):
         return "show", []
+    if _CLEAR.match(text):
+        return "clear", []
     for what, pattern in (("add", _ADD), ("remove", _REMOVE)):
         found = pattern.match(text)
         if found:
@@ -226,7 +229,7 @@ def command(text: str) -> tuple[str, list[str]]:
 
 
 HELP = ("אפשר לכתוב לי כאן:\n• רשימה - להציג את הרשימות\n• הוסף NVDA - להוסיף מניה (אפשר כמה יחד)\n"
-        "• הסר NVDA - להוציא מניה")
+        "• הסר NVDA - להוציא מניה\n• מחק הכל - לרוקן את הרשימות")
 
 
 def answer(text: str, lists: list[dict[str, Any]], main_id: str, *, resolve: Callable[[str], str | None],
@@ -245,6 +248,13 @@ def answer(text: str, lists: list[dict[str, Any]], main_id: str, *, resolve: Cal
                          + ", ".join(sorted(s.split(":")[-1] for s in bot_symbols)))
         return "\n\n".join(parts) or "אין עדיין רשימות. כתבו: הוסף NVDA", None
     changed = [{**one, "symbols": list(one.get("symbols") or [])} for one in lists]
+    if what == "clear":                      # one empty list is left; the branch's history keeps the old ones
+        count = len({s for one in changed for s in one["symbols"]})
+        if not count:
+            return "הרשימה כבר ריקה.", None
+        main = next((one for one in changed if str(one.get("id")) == str(main_id)), {})
+        return (f"✅ הרשימה התרוקנה ({count} יצאו). להוספה: הוסף NVDA",
+                [{"id": str(main_id), "name": main.get("name") or "הרשימה שלי", "symbols": []}])
     if what == "remove":
         out = {t.split(":")[-1] for t in tickers}
         gone = {s.split(":")[-1] for one in changed for s in one["symbols"]} & out

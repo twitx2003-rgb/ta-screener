@@ -190,13 +190,15 @@ button:disabled { opacity: .55; cursor: default; }
 .stock-link { color: var(--ink); text-decoration-color: var(--edge); }
 .marked { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.5rem; } .marked .badge { width: 1.625rem; height: 1.625rem; font-size: .6875rem; }
 .coming { opacity: .6; }
-.mine li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-block-start: 1px solid var(--edge); }
+.mine li { position: relative; overflow: hidden; border-block-start: 1px solid var(--edge); }
+.mine li > .slide { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; background: var(--ground); touch-action: pan-y; }
+.mine li:has(> .sliding)::before { content: "מחיקה"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; padding-inline: 1.25rem; background: #C62828; color: #FFFFFF; font-weight: 700; }
 .mine .stock-link, .found .stock-link { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 .75rem; min-height: 4rem; padding-block: .5rem; text-decoration: none; }
 .mine .badge, .found .badge { grid-row: span 2; } .mine .ticker, .found .ticker { justify-self: start; align-self: end; font-size: 1.0625rem; line-height: 1.25; } .mine .name, .found .name { align-self: start; justify-self: start; max-width: 100%; }
 label { font-weight: 600; }
 input[type=text], input[type=search], input[type=time], textarea, select { width: 100%; min-height: 3rem; padding: .625rem .875rem; border: 1px solid #8C8C8C; border-radius: 1rem; background: var(--ground); font-size: 1rem; } input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--line); outline-offset: -1px; border-radius: 1rem; }
 textarea { resize: vertical; } ::placeholder { color: var(--soft); opacity: .85; }
-.add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .375rem .625rem; } .add label { grid-column: 1 / -1; }
+.add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .375rem .625rem; } .add label, .add p, .mine .slide > .read, .mine .slide > p { grid-column: 1 / -1; } .add p { margin: 0; } .mine .slide > .read { margin-block: 0 .75rem; } .mine .slide > p { margin: 0 0 .75rem; }
 
 /* ------------------------------------------------------------ the map and the results */
 .bars { display: grid; gap: .625rem; margin-block: .75rem; }

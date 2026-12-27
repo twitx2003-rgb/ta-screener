@@ -41,4 +41,22 @@ jobs:
           APP_FEED: "1"            # the answer goes to the owner's app too (tascreen/appfeed.py)
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_OWNER_GROUP_ID: ${{ secrets.TELEGRAM_OWNER_GROUP_ID }}
+          LISTS_ADDED: ${{ runner.temp }}/added.json      # what came in, for the next step
         run: python run.py --ci-list 2> /dev/null
+
+      # The list is saved by now. The new stocks' analyses for the app (run.py, app_added).
+      - name: The new stocks' analyses
+        env:
+          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+          APP_FEED: "1"
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          ADDED: ${{ runner.temp }}/added.json
+        run: |
+          [ -s "$ADDED" ] || exit 0
+          # the charts: librsvg, Hebrew and monospace fonts (SIL OFL)
+          apt="sudo apt-get install -y -qq --no-install-recommends librsvg2-bin fonts-noto-core fonts-ibm-plex"
+          { $apt || { sudo apt-get update -qq && $apt; }; } > /dev/null 2>&1 || true
+          python run.py --app-added "$ADDED" 2> /dev/null

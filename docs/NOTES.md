@@ -275,6 +275,11 @@ read the section you need here.
   before shows underneath (`main.js` keeps the last ones as they stood). Every address carries its number in
   `history.state.n`, so back never leaves the app. Charts and sideways strips keep their own drag, but for
   the screen's edge; an open picture closes.
+- The owner's list (owner, 2026-12-27: "delete all the stocks, let me add by tickers, and they will have an
+  analysis"): several tickers in one edit; a drag of a row from the left to the right (`swipe.js`, `slides`) takes
+  it out, with time to undo; "מחק הכל", written in the owner's group (no button in the app), leaves one empty list, and the branch `lists` keeps the old ones in its history. After an addition `lists.yml` makes
+  the new stocks' analyses at once (`run.py --app-added`: a year and more of daily bars, `writer.plain`, no
+  model), also of a stock the scan does not cover, whose screen comes with its analysis ("stock").
 - Logos: `market/logos.py`, from Finnhub's profiles, 150 new ones a night (`app.yml` by hand: all).
 - News: beside what is sent, every pick of importance 3 up (`xnews.for_app`, `Feed.fill`), silent.
 - To try it: `tests/app_dev/` (made-up companies; the real function over a folder that plays GitHub).

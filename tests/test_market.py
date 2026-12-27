@@ -450,6 +450,10 @@ def test_the_owners_edits():
     assert lists.answer("הסר ZZZ", after, "7", resolve=known)[1] is None
     shown, none = lists.answer("רשימה", after, "7", resolve=known, bot_symbols=["NASDAQ:AMD"])
     assert none is None and "KO" in shown and "AMD" in shown
+    said, empty = lists.answer("מחק הכל", after, "7", resolve=known)               # the whole of it, by the owner's word
+    assert empty == [{"id": "7", "name": "הרשימה שלי", "symbols": []}] and "(1 " in said
+    assert lists.answer("תמחק את כל המניות", empty, "7", resolve=known)[1] is None  # empty already
+    assert lists.command("מחק ALL") == ("remove", ["ALL"])                          # a stock's name, not "everything"
 
 
 class FakeGitHub:
@@ -497,9 +501,11 @@ def test_a_list_message_end_to_end(tmp_path, monkeypatch, capsys):
     saved_now = lambda: github.files[("lists", "lists.json")]["lists"][0]["symbols"]  # noqa: E731
     assert run.ci_list(settings) == 0 and "טריידינגוויו" in said[-1][1]          # before the change of source
     github.files[("main", "data/prices.json")]["active"] = "market"
+    monkeypatch.setenv("LISTS_ADDED", str(tmp_path / "added.json"))
     assert run.ci_list(settings) == 0 and said[-1][0] == "-77" and "NVDA" in said[-1][1]
     saved = github.files[("lists", "lists.json")]["lists"]
     assert saved == [{"id": "170201612", "name": "שלי", "symbols": ["NYSE:KO", "NASDAQ:NVDA"]}]
+    assert json.loads((tmp_path / "added.json").read_text()) == {"NASDAQ:NVDA": "x"}         # its analysis is next
     event.write_text(json.dumps({"inputs": {"text": "הסר KO"}}), encoding="utf-8")      # another edit saved in between stays
     monkeypatch.setattr("time.sleep", lambda s: None)
     github.before_save.append(lambda: github.files[("lists", "lists.json")]["lists"][0]["symbols"].insert(0, "NASDAQ:AMD"))

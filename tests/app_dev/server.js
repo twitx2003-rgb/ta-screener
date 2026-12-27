@@ -29,8 +29,8 @@ function github(url, options) {
     requests.push([run[1], inputs]);
     if (run[1] === "analyst.yml") setTimeout(() => say(scene.analysis.replace("{t}", inputs.symbol)), 3000);
     if (run[1] === "lists.yml") setTimeout(() => {
-      const file = path.join(data, "lists/lists.json"), all = JSON.parse(fs.readFileSync(file, "utf8")), [what, t] = inputs.text.split(" "), one = all.lists[0];
-      one.symbols = one.symbols.filter((s) => s.split(":")[1] !== t).concat(what === "הוסף" ? ["NASDAQ:" + t] : []);
+      const file = path.join(data, "lists/lists.json"), all = JSON.parse(fs.readFileSync(file, "utf8")), [what, ...some] = inputs.text.split(" "), one = all.lists[0];
+      one.symbols = what === "מחק" ? [] : one.symbols.filter((s) => !some.includes(s.split(":")[1])).concat(what === "הוסף" ? some.map((t) => "NASDAQ:" + t) : []);
       keep(file, JSON.stringify(all));
     }, 1500);
     if (run[1] === "ask.yml") setTimeout(() => say(scene.answer), 3000);

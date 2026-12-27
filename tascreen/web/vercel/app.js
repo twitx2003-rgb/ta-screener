@@ -22,6 +22,7 @@ const DEFAULTS = {
 const DAY = /^\d{4}-\d\d-\d\d$/;
 const IMAGE = /^(?:img\/\d{4}-\d\d-\d\d|logos)\/[0-9a-f]{16}\.png$/;
 const FILE = /^(?:snapshot|symbols|logos|analyses|stocks\/[A-Z0])\.json$/;
+const AT_ONCE = 30;                                     // stocks in one edit (market/lists.py)
 const TICKER = /^[A-Z][A-Z0-9]{0,5}(?:[.-][A-Z])?$/;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DEVICES_MAX = 8;
@@ -124,7 +125,7 @@ const READS = {
   },
   async file(k, q) {
     if (!FILE.test(q.path || "")) return [400, {error: "path"}];
-    return [200, await cached("file " + q.path, 120, () => store.json(k.state, q.path))];
+    return [200, await cached("file " + q.path, q.path === "analyses.json" ? 15 : 120, () => store.json(k.state, q.path))];
   },
   async market(k) {
     return [200, await cached("market", 60, () => store.json(k.state, "data/market/latest.json", "main"))];
@@ -182,9 +183,9 @@ const WRITES = {
     return dispatch(k, "ask.yml", {question, chat: "app", message: ""});
   },
   async list(k, body) {
-    const symbol = String(body.symbol || "").toUpperCase();
-    if (!TICKER.test(symbol) || !["add", "remove"].includes(body.what)) return [400, {error: "symbol", message: "זה לא סימול של מניה."}];
-    return dispatch(k, "lists.yml", {text: (body.what === "add" ? "הוסף " : "הסר ") + symbol});
+    const symbols = (Array.isArray(body.symbols) ? body.symbols : []).map((s) => String(s).toUpperCase());
+    if (!symbols.length || symbols.length > AT_ONCE || !symbols.every((s) => TICKER.test(s)) || !["add", "remove"].includes(body.what)) return [400, {error: "symbol", message: "זה לא סימול של מניה."}];
+    return dispatch(k, "lists.yml", {text: (body.what === "add" ? "הוסף " : "הסר ") + symbols.join(" ")});
   },
   // every device: their cookies stop, and the notifications too
   async "logout-all"(k) {

@@ -83,3 +83,38 @@ export function swipe({bar, view, viewer, before, back}) {
   document.addEventListener("touchcancel", () => { start = null; if (drag && !drag.ending) settle(); }, {passive: true});
   return {settle, busy: () => Boolean(drag)};
 }
+
+// A row that a drag from the left to the right takes away (owner, 2026-12-27): `gone()` once it is out.
+export function slides(row, gone) {
+  let start = null, on = false;
+  const place = (x, ms = 0) => { row.style.transition = ms ? `transform ${ms}ms ease-out` : "none"; row.style.transform = `translateX(${x}px)`; };
+  const rest = () => { on = false; row.classList.remove("sliding"); row.style.removeProperty("transition"); row.style.removeProperty("transform"); };
+  const home = () => { place(0, SETTLE_MS); setTimeout(rest, SETTLE_MS); };
+  row.addEventListener("touchstart", (e) => {
+    start = e.touches.length === 1 && !on ? {x: e.touches[0].clientX, y: e.touches[0].clientY, last: 0, at: e.timeStamp, speed: 0} : null;
+  }, {passive: true});
+  row.addEventListener("touchmove", (e) => {
+    if (!start) return;
+    const dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
+    if (!on) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < DECIDE) return;
+      if (dx < 1.2 * Math.abs(dy) || !e.cancelable) { start = null; return; }
+      on = true;
+      row.classList.add("sliding");
+    }
+    e.preventDefault();
+    if (e.timeStamp > start.at) { start.speed = (dx - start.last) / (e.timeStamp - start.at); start.last = dx; start.at = e.timeStamp; }
+    place(Math.max(0, dx));
+  }, {passive: false});
+  row.addEventListener("touchend", (e) => {
+    if (!start || !on) { start = null; return; }
+    const {last, at, speed} = start, now = e.timeStamp - at > 80 ? 0 : speed;
+    start = null;
+    if (now > -FAST && (last > row.offsetWidth * FAR || (now > FAST && last > 40))) {
+      place(row.offsetWidth, still.matches ? 0 : SETTLE_MS);
+      setTimeout(() => { rest(); gone(); }, still.matches ? 0 : SETTLE_MS);
+    } else home();
+  }, {passive: true});
+  row.addEventListener("touchcancel", () => { start = null; if (on) home(); }, {passive: true});
+  return row;
+}

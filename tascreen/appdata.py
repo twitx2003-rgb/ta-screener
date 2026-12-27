@@ -80,24 +80,27 @@ def stocks(store: Store, view: ScanView, snap: dict[str, Any] | None) -> dict[st
     out = {}
     for row in view.stocks.to_dict("records"):
         bars = _closes(store.read_bars(row["symbol"]), view.day)
-        if bars is None or len(bars) < 2:
-            continue
-        close, last = bars["close"].astype(float), bars.tail(CLOSES)
-        year, x = bars.tail(252), rated.get(row["symbol"]) or {}
-        averages = {str(n): _price(close.tail(n).mean()) for n in (20, 50, 150) if len(close) >= n}
-        ticker = row["symbol"].split(":")[-1]
-        one = {"symbol": row["symbol"], "ticker": ticker, "name": _text(row.get("description")),
-               "group": INDUSTRIES.get(row.get("industry") or "") or SECTORS.get(row.get("sector") or ""),
-               "cap": _num(row.get("market_cap"), 0), "day": last["timestamp"].iloc[-1].date().isoformat(),
-               "close": _price(close.iloc[-1]), "change": _num((close.iloc[-1] / close.iloc[-2] - 1) * 100),
-               "volume": _num(row.get("rel_volume")), "averages": averages,
-               "high": _price(year["high"].max()), "low": _price(year["low"].min()),
-               "days": [t.strftime("%y%m%d") for t in last["timestamp"]], "closes": [_price(c) for c in last["close"]],
-               "earnings": _day(row.get("next_earnings")), "patterns": patterns.get(row["symbol"], [])}
-        if x:
-            one.update(rs=x.get("rs"), missing=x.get("missing") or [], passes=bool(x.get("passes")))
-        out[ticker] = {k: v for k, v in one.items() if v is not None}
+        if bars is not None and len(bars) >= 2:
+            one = page(row, bars, patterns.get(row["symbol"], []), rated.get(row["symbol"]))
+            out[one["ticker"]] = one
     return out
+
+
+def page(row: dict[str, Any], bars: pd.DataFrame, patterns: list[dict] = (), x: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What one stock's screen shows; of a stock the scan does not cover, `row` has its name at most."""
+    close, last, year = bars["close"].astype(float), bars.tail(CLOSES), bars.tail(252)
+    averages = {str(n): _price(close.tail(n).mean()) for n in (20, 50, 150) if len(close) >= n}
+    one = {"symbol": row["symbol"], "ticker": row["symbol"].split(":")[-1], "name": _text(row.get("description")),
+           "group": INDUSTRIES.get(row.get("industry") or "") or SECTORS.get(row.get("sector") or ""),
+           "cap": _num(row.get("market_cap"), 0), "day": last["timestamp"].iloc[-1].date().isoformat(),
+           "close": _price(close.iloc[-1]), "change": _num((close.iloc[-1] / close.iloc[-2] - 1) * 100),
+           "volume": _num(row.get("rel_volume")), "averages": averages,
+           "high": _price(year["high"].max()), "low": _price(year["low"].min()),
+           "days": [t.strftime("%y%m%d") for t in last["timestamp"]], "closes": [_price(c) for c in last["close"]],
+           "earnings": _day(row.get("next_earnings")), "patterns": list(patterns)}
+    if x:
+        one.update(rs=x.get("rs"), missing=x.get("missing") or [], passes=bool(x.get("passes")))
+    return {k: v for k, v in one.items() if v is not None}
 
 
 def _day(value: Any) -> str | None:
@@ -141,11 +144,13 @@ def bot_list(store: Store, view: ScanView, break_atr: float, line_pct: tuple[flo
 
 
 def analyses(store: Store, view: ScanView, symbols: list[str], to_png: Callable[[str], bytes] | None,
-             workers: int = 4) -> tuple[dict[str, dict[str, Any]], dict[str, bytes]]:
+             workers: int = 4, names: dict[str, str] | None = None) -> tuple[dict[str, dict[str, Any]], dict[str, bytes]]:
     """(ticker -> {"day", "parts", "image"}, the charts' files): the analysis of each of `symbols` as
     the $SYMBOL one, but in the program's own words (writer.plain): no model, so it is there for all
-    of them. One that fails is left out, and one whose chart fails goes without it."""
-    names = dict(zip(view.stocks["symbol"], view.stocks["description"])) if "description" in view.stocks else {}
+    of them. One that fails is left out, and one whose chart fails goes without it. A stock the scan
+    does not cover (one of the owner's own) brings its screen with it, "stock"; `names`: their names."""
+    names = {**(names or {}), **(dict(zip(view.stocks["symbol"], view.stocks["description"])) if "description" in view.stocks else {})}
+    covered = set(view.stocks["symbol"])
     rules = load_rules()
 
     def one(symbol: str) -> tuple[str, dict[str, Any], bytes | None] | None:
@@ -166,7 +171,10 @@ def analyses(store: Store, view: ScanView, symbols: list[str], to_png: Callable[
                 png = to_png(render(bars, analysis, name=written["name"], cited=cited))
             except Exception as exc:  # noqa: BLE001
                 log.warning("the chart of %s failed: %s", symbol, type(exc).__name__)
-        return symbol.split(":")[-1], {"day": analysis.last_day, "parts": parts}, png
+        text = {"day": analysis.last_day, "parts": parts}
+        if symbol not in covered:
+            text["stock"] = page({"symbol": symbol, "description": names.get(symbol)}, bars)
+        return symbol.split(":")[-1], text, png
 
     out, files = {}, {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
