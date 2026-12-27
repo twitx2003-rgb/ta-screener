@@ -1217,7 +1217,7 @@ def ci_list(settings) -> int:
         log.exception("the list message failed")
         print(f"list: failed ({type(exc).__name__})")
         return 1
-    print("list: " + ("changed" if changed is not None else "answered"))
+    print("list: " + (f"changed lists={len(changed)}" if changed is not None else "answered"))
     return 0
 
 

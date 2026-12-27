@@ -13,6 +13,7 @@ The group must never learn the owner's lists (owner, 2026-09-30): symbols never 
 from __future__ import annotations
 
 import base64
+import difflib
 import json
 import logging
 import os
@@ -205,18 +206,19 @@ class Lists:
 _SHOW = re.compile(r"^/?(?:רשימה|הרשימה|הרשימות|רשימות|list|lists)\s*[?!.]*$", re.IGNORECASE)
 _ADD = re.compile(r"^(?:/?(?:הוסף|תוסיף|להוסיף|add)\s+|\+\s*)(.+)$", re.IGNORECASE | re.DOTALL)
 _REMOVE = re.compile(r"^(?:/?(?:הסר|תסיר|להסיר|מחק|תמחק|remove|delete)\s+|-\s*)(.+)$", re.IGNORECASE | re.DOTALL)
-_CLEAR = re.compile(r"^/?(?:מחק|תמחק|הסר|תסיר|נקה|תנקה|רוקן)\s+(?:את\s+)?(?:הכל|הכול|כל\s+(?:ה?מניות|ה?רשימות?))\s*[!.]*$")
+_CLEAR = re.compile(r"^/?(?:מחק|תמחק|הסר|תסיר|נקה|תנקה|רוקן)\s+(?:את\s+)?(?:הכל|הכול|כל\s+(?:ה?מניות|ה?רשימות?))"
+                    r"(?:\s+(?:חוץ|מלבד)\s+מ?\s*[-:]?\s*(.+)|\s*[!.]*)$", re.DOTALL)
 _TICKER = re.compile(r"^\$?((?:[A-Z]{2,8}:)?[A-Z][A-Z0-9]{0,5}(?:[.\-][A-Z])?)$")
 MAX_AT_ONCE = 30
 
 
 def command(text: str) -> tuple[str, list[str]]:
-    """("show" | "add" | "remove" | "clear" | "help", the tickers) of a message."""
+    """("show" | "add" | "remove" | "clear" | "help", the tickers; of "clear": the lists that stay)."""
     text = text.strip()
     if _SHOW.match(text):
         return "show", []
-    if _CLEAR.match(text):
-        return "clear", []
+    if found := _CLEAR.match(text):          # "... חוץ מ: A, B": the names of the lists that stay
+        return "clear", [n.strip() for n in re.split(r"[,;\n]+", found.group(1) or "") if n.strip()]
     for what, pattern in (("add", _ADD), ("remove", _REMOVE)):
         found = pattern.match(text)
         if found:
@@ -226,6 +228,10 @@ def command(text: str) -> tuple[str, list[str]]:
                 return what, list(dict.fromkeys(tickers))
             return "help", []
     return "help", []
+
+
+def _plain(name: str) -> str:
+    return "".join(c for c in name.casefold() if c.isalnum())
 
 
 HELP = ("אפשר לכתוב לי כאן:\n• רשימה - להציג את הרשימות\n• הוסף NVDA - להוסיף מניה (אפשר כמה יחד)\n"
@@ -249,6 +255,18 @@ def answer(text: str, lists: list[dict[str, Any]], main_id: str, *, resolve: Cal
         return "\n\n".join(parts) or "אין עדיין רשימות. כתבו: הוסף NVDA", None
     changed = [{**one, "symbols": list(one.get("symbols") or [])} for one in lists]
     if what == "clear":                      # one empty list is left; the branch's history keeps the old ones
+        if tickers:
+            names, stay = {_plain(str(one.get("name") or "")): one for one in changed}, []
+            for name in tickers:
+                close = difflib.get_close_matches(_plain(name), names, n=1, cutoff=0.8)
+                if not close:                # never delete on a name that was not understood
+                    return f"לא מחקתי כלום: אין רשימה בשם {name}. השמות: " + ", ".join(str(one.get("name") or "") for one in changed), None
+                stay.append(id(names[close[0]]))
+            gone = [one for one in changed if id(one) not in stay]
+            if not gone:
+                return "אין רשימות אחרות למחוק.", None
+            return (f"✅ נמחקו {len(gone)} רשימות. נשארו: " + ", ".join(str(one.get("name") or "") for one in changed if id(one) in stay),
+                    [one for one in changed if id(one) in stay])
         count = len({s for one in changed for s in one["symbols"]})
         if not count:
             return "הרשימה כבר ריקה.", None

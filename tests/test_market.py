@@ -453,6 +453,12 @@ def test_the_owners_edits():
     said, empty = lists.answer("מחק הכל", after, "7", resolve=known)               # the whole of it, by the owner's word
     assert empty == [{"id": "7", "name": "הרשימה שלי", "symbols": []}] and "(1 " in said
     assert lists.answer("תמחק את כל המניות", empty, "7", resolve=known)[1] is None  # empty already
+    three = [{"id": i, "name": n, "symbols": ["NYSE:KO"]} for i, n in enumerate(["Blue Ideas", "Long-term", "Old", ""])]
+    said, left = lists.answer("מחק הכל חוץ מ: blue ideas, Longterms", three, "7", resolve=known)
+    assert left == three[:2] and "Blue Ideas, Long-term" in said and "2 " in said
+    said, left = lists.answer("מחק הכל חוץ מ Blue Ideas, Garden", three, "7", resolve=known)
+    assert left is None and "Garden" in said                                       # a name it does not know: nothing goes
+    assert lists.answer("מחק הכל חוץ מ: old", three[2:3], "7", resolve=known)[1] is None
     assert lists.command("מחק ALL") == ("remove", ["ALL"])                          # a stock's name, not "everything"
 
 
