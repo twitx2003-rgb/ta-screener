@@ -263,3 +263,39 @@ def test_logos(github):
     asked.clear()
     run(1)
     assert asked == ["FUND", "BAD", "ODD"]                                                       # the month's first day
+
+
+def test_a_logo_with_an_odd_address_does_not_stop_the_rest(monkeypatch):
+    """2026-12-27: one address with a space stopped the first run, and no logo came after it."""
+    import http.client
+    import io
+
+    from tascreen.errors import ProviderError
+    from tascreen.market import logos
+
+    asked = []
+    monkeypatch.setattr(logos.urllib.request, "urlopen", lambda request, timeout: asked.append(request.full_url) or io.BytesIO(b"x"))
+    assert logos._get("https://x.example/a b/\u05d0.png?v=1&w=%20") == b"x"
+    assert asked == ["https://x.example/a%20b/%D7%90.png?v=1&w=%20"]
+
+    def broken(request, timeout):
+        raise http.client.InvalidURL("x")
+
+    monkeypatch.setattr(logos.urllib.request, "urlopen", broken)
+    with pytest.raises(ProviderError):
+        logos._get("https://x.example/a.png")
+
+
+def test_the_apps_news_says_when_there_is_no_news_state(tmp_path):
+    import run
+    from tascreen.config import Settings
+
+    settings, got = Settings(root=tmp_path), []
+    feed = type("F", (), {"fill": lambda self, stories: got.extend(stories) or len(stories)})()
+    assert run._app_news(settings, feed) == "no state"
+    path = settings.data_dir / "xnews" / "state.json"
+    path.parent.mkdir(parents=True)
+    now = int(datetime.now(timezone.utc).timestamp())
+    path.write_text(json.dumps({"day_log": [{"at": now, "id": "1", "author": "a", "url": "https://x.example/1", "importance": 3,
+                                             "summary_he": "s", "analysis_he": "", "headline_he": "h"}]}), encoding="utf-8")
+    assert run._app_news(settings, feed) == 1 and got[0]["url"] == "https://x.example/1"

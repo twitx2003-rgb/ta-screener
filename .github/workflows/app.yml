@@ -50,7 +50,12 @@ jobs:
         run: bash .github/state.sh restore
 
       - name: Restore the news desk's last days
-        run: bash .github/xnews.sh restore
+        run: |
+          bash .github/xnews.sh restore
+          # state.sh points the settings at ./state/data; the news desk's own runs use ./data (the
+          # first run, 2026-12-27, looked in the wrong one: no news). This run never saves the state.
+          mkdir -p state/data/xnews
+          cp data/xnews/state.json state/data/xnews/state.json
 
       - name: Save the app's data
         env:

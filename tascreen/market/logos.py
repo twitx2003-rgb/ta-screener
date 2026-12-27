@@ -13,11 +13,13 @@ A stock without a logo keeps its letter in the app and is asked about again on t
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import json
 import logging
 import math
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterable
 from datetime import date
@@ -39,11 +41,12 @@ WHITE, DARK = (255, 255, 255), (15, 15, 15)
 def _get(url: str) -> bytes:
     if not url.startswith("https://"):
         raise ProviderError("a logo's address is not https")
+    url = urllib.parse.quote(url, safe=":/?&=%#+,;@~!$'()*[]")       # some hold a space or a letter beyond ASCII
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
         with urllib.request.urlopen(request, timeout=20) as answer:
             raw = answer.read(BYTES_MAX + 1)
-    except (urllib.error.URLError, OSError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
         raise ProviderError(f"a logo did not come ({type(exc).__name__})") from None
     if len(raw) > BYTES_MAX:
         raise ProviderError("a logo is too large")

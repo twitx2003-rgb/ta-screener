@@ -770,14 +770,17 @@ def ci_tick(settings, limit: int | None, max_minutes: float | None) -> int:
     return 0 if not due or summary.get("complete") or summary.get("quota_spent") else 1
 
 
-def _app_news(settings, feed, hours: int = 96) -> int:
+def _app_news(settings, feed, hours: int = 96) -> int | str:
     """The news desk's last picks into the app: the ones Telegram got before the app was there, and
     the ones held back from the group (`xnews.APP_FROM` up). None twice, and no notification."""
     from datetime import datetime, timezone
 
     from tascreen import xnews
 
-    state = xnews.load_state(settings.data_dir / "xnews" / "state.json")
+    path = settings.data_dir / "xnews" / "state.json"
+    if not path.exists():
+        return "no state"                       # not 0: the nightly run has none, app.yml must have it
+    state = xnews.load_state(path)
     return feed.fill(xnews.for_app(state, int(datetime.now(timezone.utc).timestamp()) - hours * 3600))
 
 
