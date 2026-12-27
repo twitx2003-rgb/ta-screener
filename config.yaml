@@ -129,7 +129,8 @@ alerts:
   enabled: true
   verge_pct: 2.0             # "on the verge": the close this far below the breakout line
   watch_pct: 5.0             # watched during the session: the line this far above the close
-  top_analyses: 3            # full analyses for the strongest breakouts (of the 10 a day)
+  top_analyses: 0            # full analyses by Claude after the evening report: none (owner, 2026-12-27:
+                             # no tokens; the app has every list stock's analysis without a model)
   # a price pass during the session; 2026-11-20: once an hour (was 5 minutes), on the calls the
   # night's update leaves of the 50 a day
   live_interval_minutes: 60
@@ -340,13 +341,3 @@ flow:
   # market; "wide" also lets in a stock in an uptrend or rated at least rs_min (tascreen/flow.py).
   # For the evening research, the live watch and the list; the opportunities have opp_gate.
   gate: "wide"
-
-deck:
-  # The daily market deck (owner, 2026-12-12; written in the cloud since 2026-12-22, tascreen/deck.py):
-  # Claude searches the web and writes the slides, the site is pushed, the group gets a teaser.
-  enabled: true
-  start: "11:50"             # Israel time, every day; it is out around noon
-  model: "opus"
-  effort: "medium"
-  searches: 12               # web searches, at most
-  timeout_s: 1200

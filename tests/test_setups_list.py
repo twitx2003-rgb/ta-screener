@@ -252,7 +252,7 @@ def test_an_owners_stock_is_followed_and_reviewed_from_its_own_bars():
                                 lambda s: FLAT, CFG, break_atr=0.5, extra=["NYSE:AAA"])
     assert state["entries"][0]["from_lists"] and state["events"][0]["from_lists"]
     assert "(ממוצע 20 · מהרשימות שלך)" in setups_list.message(state)
-    # out again: the event still says so, or the public deck would show it (deck.bot_list)
+    # out again: the event still says so, or the app would show it as the bot's own
     broken = _view([_stock("NYSE:AAA", 90.0)])
     after = setups_list.refresh(state, {}, broken, lambda s: FLAT, CFG, break_atr=0.5, extra=["NYSE:AAA"])
     assert [(e["what"], e["from_lists"]) for e in after["events"]] == [("removed", True)]

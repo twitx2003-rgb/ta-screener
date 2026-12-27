@@ -125,8 +125,13 @@ class Telegram:
         now, (topic, last) = time.monotonic(), self._rang
         goes_on = topic == self.topic and now - last < ONE_REPORT_S and topic not in ("news", "system")
         push = self.push and not goes_on
-        if self.app.add(self.topic, text, list(images), is_html=html, private=self.PRIVATE, push=push) and push:
+        if not self.app.add(self.topic, text, list(images), is_html=html, private=self.PRIVATE, push=push):
+            self._unheard()
+        elif push:
             self._rang = (self.topic, now)
+
+    def _unheard(self) -> None:
+        """The app did not take a message; a chat has it."""
 
     def _http(self, method: str, params: dict) -> dict:
         return self._request(method, urllib.parse.urlencode(params).encode(), {}, 30)
@@ -290,11 +295,16 @@ class PrivateChat(Telegram):
 
 
 class AppOnly(Telegram):
-    """An answer to something asked in the app: it goes to the app and to no chat."""
+    """The owner's app and no chat (owner, 2026-12-27: Telegram is only their own group with the
+    bot). A message the app did not take is an error, as a refusal of Telegram's was: the run
+    then does not record it as sent, and tries again."""
 
     def __init__(self, token: str, app: Any):
         super().__init__(token, "app", post=lambda method, params: {"ok": True, "result": {}},
                          upload=lambda method, params, files: {"ok": True, "result": {}}, app=app)
+
+    def _unheard(self) -> None:
+        raise ProviderError("the app did not take the message")
 
 
 def tag(bot: Any, topic: str, *, push: bool = True) -> Any:
@@ -305,41 +315,37 @@ def tag(bot: Any, topic: str, *, push: bool = True) -> Any:
 
 
 def answering(bot: Any, reply_to: str) -> Any:
-    """The bot that answers a request: the chat it was asked in, or the app alone ("app").
-    The group's own requests show in the app without a notification."""
+    """The bot that answers a request: the owner's chat it was asked in (and the app, without a
+    notification), or the app alone ("app", and any chat that is not the owner's)."""
     if not isinstance(bot, Telegram):
         return bot
-    if reply_to.strip() == "app":           # never to a chat, even when the app's feed is off
-        return tag(AppOnly(bot.token, bot.app), "analysis")
-    known = {(os.environ.get(name) or "").strip() for name in
-             ("TELEGRAM_CHAT_ID", "TELEGRAM_GROUP_ID", "TELEGRAM_OWNER_GROUP_ID")} - {""}
-    if reply_to.strip() in known:
-        bot.chat_id = reply_to.strip()
-    return tag(bot, "analysis", push=False)
+    chat = reply_to.strip()
+    mine = {(os.environ.get(name) or "").strip() for name in ("TELEGRAM_CHAT_ID", "TELEGRAM_OWNER_GROUP_ID")} - {""}
+    if chat in mine:
+        return tag(Telegram(bot.token, chat, app=bot.app), "analysis", push=False)
+    return tag(AppOnly(bot.token, bot.app), "analysis")
 
 
 def owner_from_environment() -> Telegram | None:
-    """The bot to the owner's private chat (TELEGRAM_CHAT_ID), even where everything else
-    goes to the group: the watchlist's alerts (owner, 2026-09-30: the group must not see it).
-    With TELEGRAM_OWNER_GROUP_ID (2026-12-22: a group of only the owner and the bot, where his
-    lists are kept, tascreen/market/lists.py) they go there instead."""
+    """The bot to the owner's own group (TELEGRAM_OWNER_GROUP_ID; 2026-12-22: only the owner and the
+    bot, where their lists are kept, tascreen/market/lists.py), else to their private chat: the lists,
+    the watchlist's alerts and the notes on a broken run. The app gets them too."""
     bot = from_environment()
     chat = (os.environ.get("TELEGRAM_OWNER_GROUP_ID") or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
     if bot is None or not chat or not isinstance(bot, Telegram):
-        return bot                     # no group set up (or a test's bot): the same chat
+        return bot                     # nothing set up (or a test's bot): the same chat
     return PrivateChat(bot.token, chat, app=bot.app)
 
 
 def from_environment() -> Telegram | None:
-    """The bot from TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID, else the owner's saved file. It
-    sends to TELEGRAM_GROUP_ID when that is set (owner, 2026-09-29: everything goes to the
-    owner's group; TELEGRAM_CHAT_ID stays the owner's private chat, for analyses asked there)."""
+    """Where the reports, the alerts and the news go: the owner's app alone (owner, 2026-12-27:
+    "delete what you built in Telegram, but for my group with the bot"; until then the big group,
+    TELEGRAM_GROUP_ID). On the owner's computer: the chat saved by --setup-telegram."""
     token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
-    group = (os.environ.get("TELEGRAM_GROUP_ID") or "").strip()
     if token and chat:
         from . import appfeed
 
-        return Telegram(token, group or chat.strip(), app=appfeed.from_environment())
+        return AppOnly(token, appfeed.from_environment())
     path = CREDENTIALS.expanduser()
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))

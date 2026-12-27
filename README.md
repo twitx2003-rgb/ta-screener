@@ -1,7 +1,7 @@
 # ta-screener
 
-A Telegram bot, in Hebrew, that screens the larger US stocks by technical analysis and
-follows Wall Street's news for one small private group.
+A private app and a Telegram bot, in Hebrew, that screen the larger US stocks by technical
+analysis and follow Wall Street's news for their one owner.
 
 It looks for chart patterns and candlestick patterns, in our own wording of the rules in
 Thomas Bulkowski's encyclopedias, and at trend, relative strength and money flow.
@@ -9,7 +9,7 @@ Thomas Bulkowski's encyclopedias, and at trend, relative strength and money flow
 Personal, non-commercial use. This repository holds code only: no market data, and no
 text from the books. See [LICENSES.md](LICENSES.md).
 
-## What the group gets
+## What it gives
 
 - before the open: what moves and why;
 - in the session: a stock crossing the breakout line of its pattern (not final until the
@@ -18,7 +18,7 @@ text from the books. See [LICENSES.md](LICENSES.md).
   pass the whole filter, and what became of the stocks sent before;
 - once a week: how everything sent did against the S&P 500 over the same days;
 - through the day: a few news stories, each in one sentence with a link; a digest in the
-  morning; and a [short deck](https://twitx2003-rgb.github.io/ta-screener/) at noon;
+  morning;
 - on request: an analysis of one stock with a drawn chart, or an answer to a question
   about the market.
 

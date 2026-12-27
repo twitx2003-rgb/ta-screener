@@ -3,7 +3,7 @@
 # matters (the owner's subscription), and the bot sends a short Hebrew summary with a link. What
 # was seen is kept on the "xnews" branch of the PRIVATE state repository. This repository is
 # public, and so is this log: it shows one line of counts, never a post. The loop is also the
-# guard that starts the live watch, the nightly run and the daily deck when they are due.
+# guard that starts the live watch and the nightly run when they are due.
 name: xnews
 
 on:
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       digest_trial:
-        description: "Only try the morning digest now, sent to the owner's private chat (not recorded)"
+        description: "Only try the morning digest now, sent to the app (not recorded)"
         type: boolean
         default: false
 
@@ -66,7 +66,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+          TELEGRAM_OWNER_GROUP_ID: ${{ secrets.TELEGRAM_OWNER_GROUP_ID }}
           GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
           DIGEST_TRIAL: ${{ inputs.digest_trial }}
         run: |
@@ -111,8 +111,6 @@ jobs:
             fi
             python -u run.py --ensure-live 2> /dev/null | grep -h '^ensure-live: ' || true
             python -u run.py --ensure-nightly 2> /dev/null | grep -h '^ensure-nightly: ' || true
-            # the daily market deck, from 11:50 Israel time (tascreen/deck.py)
-            python -u run.py --ensure-deck 2> /dev/null | grep -h '^ensure-deck: ' | grep -v 'not needed now' || true
             # Sundays at noon UTC: GitHub turns a quiet public repository's schedules off after 60 days
             if [ "$(date -u +%u-%H)" = "7-12" ]; then
               python -u run.py --keep-schedules 2> /dev/null | grep -h '^keep-schedules: ' || true
@@ -147,5 +145,5 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+          TELEGRAM_OWNER_GROUP_ID: ${{ secrets.TELEGRAM_OWNER_GROUP_ID }}
         run: python run.py --ci-alert "סבב החדשות" 2> /dev/null || true

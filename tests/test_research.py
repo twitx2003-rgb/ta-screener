@@ -110,7 +110,7 @@ class Bot:
 
 def test_the_evening_report_sends_only_the_picks_and_records_them(tmp_path):
     settings, store, view, verge = _view(tmp_path)
-    cfg = settings.alerts.__class__(verge_pct=10.0, watch_pct=10.0)       # the synthetic verge is 7% away
+    cfg = settings.alerts.__class__(verge_pct=10.0, watch_pct=10.0, top_analyses=3)       # the synthetic verge is 7% away
     run = lambda b, v: research.research(view, store, b, v, llm=team(good_pick), verge_pct=10.0,  # noqa: E731
                                          shortlist_size=8, max_picks=3)
     bot, started = Bot(), []

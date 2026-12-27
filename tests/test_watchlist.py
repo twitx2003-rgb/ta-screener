@@ -35,8 +35,7 @@ def test_a_move_is_told_at_each_further_step_once():
 def test_the_watchlist_goes_to_the_owners_private_chat(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:" + "x" * 30)
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
-    monkeypatch.setenv("TELEGRAM_GROUP_ID", "-555")
-    assert notify.from_environment().chat_id == "-555" and notify.owner_from_environment().chat_id == "42"
+    assert notify.from_environment().chat_id == "app" and notify.owner_from_environment().chat_id == "42"
 
 
 def test_the_kept_list_is_used_only_for_its_id(tmp_path):

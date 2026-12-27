@@ -60,7 +60,7 @@ Talk to the owner in simple Hebrew. Code, comments and commits stay in English.
   GitHub's cron dropped every scheduled run for two days. Hourly crons only revive it. A run
   keeps the code it started with: a change is live from the next continuation.
 - Each pass also starts what is missing: `--ensure-live` (the session's watch),
-  `--ensure-nightly` (the evening run), `--ensure-deck` (the daily deck), and on Sundays
+  `--ensure-nightly` (the evening run), and on Sundays
   `--keep-schedules` and the week's earnings calendar.
 - State (seen ids, pending posts, caps) lives on the PRIVATE state repo's `xnews` branch.
 - The public Actions log shows counts only, never a post.

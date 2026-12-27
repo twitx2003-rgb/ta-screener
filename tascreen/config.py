@@ -243,7 +243,7 @@ class AlertsSettings:
     enabled: bool = True
     verge_pct: float = 2.0             # "on the verge": the close this far below the breakout line
     watch_pct: float = 5.0             # watched in the session: the line this far above the close
-    top_analyses: int = 3              # full analyses (analyst.yml) for the strongest breakouts
+    top_analyses: int = 0              # full analyses (analyst.yml) for the strongest breakouts
     live_interval_minutes: float = 5.0
     # stocks farther than verge_pct from their line need a bigger move to cross it: they
     # are priced every `far_every`-th pass only (fewer calls; TradingView slows down)
@@ -626,25 +626,6 @@ class PricesSettings:
             raise ConfigError("prices.delay_minutes must be at least 16 (the free plan refuses the last 15)")
 
 
-@dataclass(frozen=True)
-class DeckSettings:
-    # The daily market deck (tascreen/deck.py), written by Claude with web search in deck.yml
-    enabled: bool = True
-    start: str = "11:50"         # Israel time: the news loop starts it (run.py --ensure-deck)
-    model: str = "opus"
-    effort: str = "medium"
-    searches: int = 12
-    timeout_s: int = 1200
-
-    def __post_init__(self):
-        for name in ("searches", "timeout_s"):
-            object.__setattr__(self, name, int(getattr(self, name)))
-        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(self.start)):
-            raise ConfigError(f"deck.start must be HH:MM, got '{self.start}'")
-        if not 1 <= self.searches <= 40:
-            raise ConfigError("deck.searches must be 1..40")
-
-
 _SECTIONS = {
     "paths": PathSettings,
     "tradingview": TradingViewSettings,
@@ -662,7 +643,6 @@ _SECTIONS = {
     "setups_list": SetupsListSettings,
     "flow": FlowSettings,
     "prices": PricesSettings,
-    "deck": DeckSettings,
 }
 
 
@@ -685,7 +665,6 @@ class Settings:
     setups_list: SetupsListSettings = field(default_factory=SetupsListSettings)
     flow: FlowSettings = field(default_factory=FlowSettings)
     prices: PricesSettings = field(default_factory=PricesSettings)
-    deck: DeckSettings = field(default_factory=DeckSettings)
 
     @property
     def data_dir(self) -> Path:

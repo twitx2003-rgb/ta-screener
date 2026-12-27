@@ -119,7 +119,7 @@ def test_ci_ask_answers_in_the_chat_it_was_asked_in(tmp_path, monkeypatch, capsy
 
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:" + "x" * 30)
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
-    monkeypatch.setenv("TELEGRAM_GROUP_ID", "-555")
+    monkeypatch.setenv("TELEGRAM_OWNER_GROUP_ID", "-77")
     got = []
 
     def handle(question, **kw):
@@ -134,10 +134,10 @@ def test_ci_ask_answers_in_the_chat_it_was_asked_in(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(ask, "runs_today", lambda now, runs_since: 3)
     monkeypatch.setattr(Telegram, "send", lambda self, text, **kw: sent.append((self.chat_id, kw.get("reply_to"))))
     settings = Settings(root=tmp_path)
-    assert run.ci_ask(settings, "למה השוק יורד?", 10, "-555", "77") == 0
-    assert run.ci_ask(settings, "למה השוק יורד?", 10, "-999", "") == 0          # an unknown chat: the group
+    assert run.ci_ask(settings, "למה השוק יורד?", 10, "-77", "77") == 0
+    assert run.ci_ask(settings, "למה השוק יורד?", 10, "-999", "") == 0          # an unknown chat: the app
     assert run.ci_ask(settings, "למה השוק יורד?", 10, "42", "x") == 0
-    assert sent == [("-555", 77), ("-555", None), ("42", None)]
+    assert sent == [("-77", 77), ("app", None), ("42", None)]
     assert got[0] == ("למה השוק יורד?", 3, 10)
     out = capsys.readouterr().out
     assert out.count("ask: answered") == 3 and "השוק" not in out                # never the question

@@ -9,6 +9,7 @@ import pytest
 
 from tascreen import appfeed, notify
 from tascreen.appfeed import Branch, Feed, headline, item
+from tascreen.errors import ProviderError
 
 NOON = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
 
@@ -163,7 +164,7 @@ def test_the_private_chat_is_marked_private():
 
 
 def test_an_answer_to_the_app_goes_to_no_chat(monkeypatch):
-    monkeypatch.setenv("TELEGRAM_GROUP_ID", "-5")
+    monkeypatch.setenv("TELEGRAM_OWNER_GROUP_ID", "-5")
     bot, seen, sent = _bot()
     answer = notify.answering(bot, "app")
     answer.send("a")
@@ -172,10 +173,22 @@ def test_an_answer_to_the_app_goes_to_no_chat(monkeypatch):
     bot.app = None                                 # the feed is off: still no chat
     notify.answering(bot, "app").send("a")
     assert sent == []
+    bot.app = seen
+    monkeypatch.setattr(notify.Telegram, "_http", lambda self, method, params: sent.append(method) or {"ok": True, "result": {}})
     group = notify.answering(bot, "-5")
-    group.app = seen
     group.send("g")
     assert group.chat_id == "-5" and sent == ["sendMessage"] and seen.items[-1][-1] is False
+
+
+def test_what_only_the_app_gets_is_not_lost_quietly():
+    class Broken:
+        def add(self, *a, **k):
+            return None
+
+    with pytest.raises(ProviderError):
+        notify.AppOnly("1:x", Broken()).send("a")               # not recorded as sent: tried again
+    chat = notify.Telegram("1:x", "5", post=lambda m, p: {"ok": True, "result": {}}, app=Broken())
+    chat.send("a")                                              # the chat has it
 
 
 def test_only_a_runner_with_the_switch_has_a_feed(monkeypatch):

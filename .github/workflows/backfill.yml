@@ -78,16 +78,16 @@ jobs:
           GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+          TELEGRAM_OWNER_GROUP_ID: ${{ secrets.TELEGRAM_OWNER_GROUP_ID }}
         run: |
           python - <<'EOF'
           import json
           from tascreen.github import dispatch
-          from tascreen.notify import from_environment
+          from tascreen.notify import owner_from_environment
           # run.yml waits for this run (same concurrency group), then exports and deploys
           print("publish: run.yml dispatch", dispatch("run.yml", {"save": "true"}))
           r = json.load(open("state/logs/backfill_last_run.json", encoding="utf-8"))
-          bot = from_environment()
+          bot = owner_from_environment()
           if bot is not None:
               bot.send(f"📚 היסטוריית הפריצות נבנתה מחדש לפי כללי התבניות המעודכנים: "
                        f"{r['ledger_rows']:,} פריצות. לוח התוצאות באתר יתעדכן בדקות הקרובות.")
@@ -99,5 +99,5 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID }}
+          TELEGRAM_OWNER_GROUP_ID: ${{ secrets.TELEGRAM_OWNER_GROUP_ID }}
         run: python run.py --ci-alert "בניית היסטוריית הפריצות" 2> /dev/null || true

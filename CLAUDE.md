@@ -155,25 +155,13 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
     own group `xnews`, seen ids on the state repo's `xnews` branch);
   - `analyst.yml`: one analysis on request (the Telegram bot dispatches it);
   - `ask.yml`: a market question asked in Telegram (owner, 2026-12-10): the webhook starts it
-    for a group message ending in "?" that names the market or a move ("למה השוק יורד?"),
-    or any question in the owner's private chat; `tascreen/ask.py` answers as a reply from
+    for a message ending in "?" in the owner's own group, or one asked in the app; `tascreen/ask.py` answers as a reply from
     the watch's last index snapshot (`data/market/latest.json` on the state repo, pushed by
     the pre-market reports and every 15 min of the session) and the X news desk's last hours.
     No TradingView call (a second sign-in beside the watch could break its token); 10 a day;
     the question is never printed;
   - the evening report is the research team's (`tascreen/research.py`, `--research-dry` to try;
     its weekly review joins the week's summary); if it fails, the regular report goes with a note;
-  - `deck.yml`: the daily market deck (`tascreen/deck.py`, config.yaml `deck`), started by the
-    news loop at 11:50 Israel time (`--ensure-deck`, one more try after a failure). Until
-    2026-12-22 it ran on the owner's PC and went out on two days of eleven. Job `write`: Claude
-    with web search and fetch only, no right to write; job `publish`: the site (branch `gh-pages`,
-    https://twitx2003-rgb.github.io/ta-screener/, one page a day under archive/) and the group's
-    teaser once the site serves it. `trial`: publish and tell nobody. The page is public: its
-    numbers come from the open web, never from our price sources. One slide is the bot's own
-    setups list (`deck.bot_list`; owner, 2026-12-23; address `#list`): names and reasons as the
-    last evening left them, no price, level or volume figure, and never a stock that is there
-    only from the owner's own lists (`from_lists`, on removed events too). The old address
-    (telegram-market-bot, a repository closed on 2026-12-22) leads to it;
   - `tests.yml`: the tests on every push (ruff.toml: only real mistakes); no secrets, no state;
   - `backfill.yml`: Saturdays 08:00 UTC, when the pattern rules changed;
   - `eval.yml`: an analyst evaluation round (outside the `state` group).
@@ -200,6 +188,13 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
 
 - An installable web app (PWA) in Hebrew at ta-screener.vercel.app: today, alerts, the lists, news, a
   stock, settings, phone notifications. For the owner ALONE (it shows his lists). Telegram goes on as before.
+- Only the app and the owner's own group (owner, 2026-12-27: "delete all the code and all you built in
+  Telegram, so it takes no tokens, but for my group with the bot"). Reports, alerts and news go to the app
+  alone (`notify.from_environment` is an `AppOnly`; a message the app did not take raises, so it is tried
+  again). The owner's group gets the lists, their watchlist's alerts, answers and notes on a broken run
+  (`owner_from_environment`). The webhook answers nobody else. Deleted: the big group's part, the daily deck
+  (its site stays as it was, on `gh-pages`), and the analyses Claude wrote after the evening report
+  (`alerts.top_analyses` 0). Where older notes below say "the group" gets something, read: the app.
 - Every message Telegram takes is mirrored (`notify.Telegram._mirror` -> `appfeed.Feed`) to the branch
   `app` of the private state repository; `notify.tag(bot, topic)` says which kind it is: tag a new
   sender, or its messages show as "system". The night's data: `appdata.py`, at the end of the nightly.
@@ -300,9 +295,6 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   once from the live watch, `run._list_alerts`) and the weekly map's leaders ("flow"); the night's
   review manages them like the setups (trend break, stale, a close back through the line).
   List VERSION 4; its first night also took the last 5 sessions' picks and alerts.
-  An evening whose report started no full analysis (the strict filter: 0 picks on 10-30 and
-  11-02) dispatches analyst.yml for the 2 strongest newcomers of the list (`run._fallback_analyses`,
-  owner 2026-11-03), never a stock from the owner's own lists (the group must not learn them).
 - Opportunities (owner, 2026-11-04: "the filter should send me, and put on the watchlist, stocks
   that are not stretched but make the opportunity; send more"; `tascreen/opportunities.py`,
   `flow.opp_*` in config): the evening report looks for breakouts, so among the money-flow stocks

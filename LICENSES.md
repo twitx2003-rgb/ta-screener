@@ -12,7 +12,7 @@ code only: no market data, and no text from the books it follows.
 | **Bluesky public API** | Bluesky's terms of service | No key. The public posts of news accounts are read, retold in a sentence of our own and linked. |
 | **Nasdaq Trader symbol directory** | Published by Nasdaq | Public files with tickers and names; no key. |
 | **mcp** (Python SDK) 2.2.0 | MIT | Client library only; TradingView's terms govern the data. |
-| **Claude Code** (the owner's subscription) | Anthropic's terms | Writes the analyses, the reports, the news items and the daily deck, in the workflows (the subscription's token) or from a normal terminal. No API key is used. |
+| **Claude Code** (the owner's subscription) | Anthropic's terms | Writes the analyses, the reports, and the news items, in the workflows (the subscription's token) or from a normal terminal. No API key is used. |
 | **Pillow**, **resvg-py** | MIT-CMU / MIT (resvg itself: Apache-2.0 or MIT) | Draw the logos as small tiles on the runner. |
 | **pandas**, **numpy**, **pyarrow**, **PyYAML** | BSD-3-Clause / BSD-3-Clause / Apache-2.0 / MIT | — |
 | **Code taken from market-research-pipeline** (TradingView client, contracts, market calendar) | Same author | Copied, not a dependency. |

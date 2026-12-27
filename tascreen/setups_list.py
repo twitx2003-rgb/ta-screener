@@ -61,8 +61,7 @@ leaves, and the list is refilled from last night's next-best candidates (`pool`)
 above their level, up to `min_size`.
 
 The entries are kept in the private state repo (data/setups_list.json); public logs get
-counts only. The daily deck shows the list, without prices and without the stocks that are
-there from the owner's own lists (deck.bot_list; owner, 2026-12-23).
+counts only.
 """
 from __future__ import annotations
 
@@ -432,7 +431,7 @@ def opp_setups(day: str, found: list[dict]) -> dict[str, dict[str, Any]]:
 
 
 def _removed(entry: dict[str, Any], reason: str) -> dict[str, Any]:
-    """`from_lists` goes along: the public deck never shows a stock of the owner's own lists."""
+    """`from_lists` goes along: the app marks a stock of the owner's own lists."""
     return {"symbol": entry["symbol"], "kind": entry.get("kind"), "what": "removed", "reason": reason,
             "from_lists": bool(entry.get("from_lists"))}
 
