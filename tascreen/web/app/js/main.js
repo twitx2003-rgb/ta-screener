@@ -2,6 +2,7 @@
 import {feed, file, forget, get, net, watch} from "./api.js";
 import {clock, dress, el, icon} from "./dom.js";
 import {device} from "./push.js";
+import {swipe} from "./swipe.js";
 import * as views from "./views.js";
 
 const $ = (id) => document.getElementById(id), view = $("view");
@@ -9,12 +10,13 @@ const TABS = [["today", "#/", "היום"], ["alerts", "#/alerts", "התראות"
 const TITLES = {today: "היום", alerts: "התראות", list: "הרשימה", news: "חדשות", stock: "מניה", item: "הודעה", settings: "הגדרות"};
 const LIVE = new Set(["today", "alerts", "news", "list", "stock", "settings"]);     // drawn again when their data changed
 let shown = {}, turn = 0, drawn = "";
+const signedOut = () => document.body.classList.contains("signed-out");
 const places = new Map();                              // address -> how far it was scrolled
 
 document.documentElement.dataset.theme = localStorage.getItem("theme") || "auto";
 $("back").append(icon("back"));
 $("gear").append(icon("gear"));
-$("back").addEventListener("click", () => (shown.inside ? history.back() : (location.hash = "#/")));
+$("back").addEventListener("click", goBack);
 $("tabs").append(...TABS.map(([name, href, text]) => el("a", {href, "data-tab": name}, icon(name), el("span", {}, text))));
 // A tab answers the finger, not its lifting; the one that is open goes back to its top.
 $("tabs").addEventListener("pointerdown", (e) => {
@@ -24,6 +26,32 @@ $("tabs").addEventListener("pointerdown", (e) => {
 });
 document.addEventListener("touchstart", () => {}, {passive: true});      // iOS shows :active only then
 $("viewer").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+// How deep the owner is: every address of this app carries its number, so "back" never leaves the app.
+// A message opened by a notification has nothing before it: back is the first screen.
+const PAGES = 12, pages = new Map();                   // number -> {title, nodes, top}: what a drag back uncovers
+let depth = 0, drawnAt = -1;
+function count(fresh_) {
+  if (!history.state || typeof history.state.n !== "number") history.replaceState({n: fresh_ ? 0 : depth + 1}, "");
+  depth = history.state.n;
+}
+const isFirst = () => (location.hash || "#/") === "#/";
+function goBack() {
+  if (depth > 0) return history.back();
+  if (isFirst()) return drags.settle();
+  history.replaceState({n: 0}, "", "#/");
+  show();
+}
+const drags = swipe({bar: $("bar"), view, viewer: $("viewer"), back: goBack,
+  before: () => (signedOut() ? null : depth > 0 ? pages.get(depth - 1) || {} : isFirst() ? null : {title: TITLES.today})});
+// the screen that leaves is kept as it stood
+function leave() {
+  if (drawnAt < 0 || drawnAt === depth) return;
+  pages.set(drawnAt, {title: titleAt, nodes: [...view.childNodes], top: topAt});
+  for (const n of pages.keys()) if (n < depth - PAGES || n > depth) pages.delete(n);
+  drawnAt = -1;
+}
+let titleAt = "", topAt = 0;
 
 function where() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?"), [name, id] = path.split("/");
@@ -45,8 +73,9 @@ function fresh() {
 async function show(quiet = false) {
   const mine = ++turn, to = where(), address = location.hash || "#/";
   if (!quiet) {
-    if (shown.address) places.set(shown.address, scrollY);
-    shown = {address, name: to.name, inside: shown.address !== undefined};
+    if (shown.address) { places.set(shown.address, scrollY); if (drawnAt >= 0) { topAt = scrollY; titleAt = TITLES[shown.name]; } }
+    count(shown.address === undefined);
+    shown = {address, name: to.name};
     $("title").textContent = TITLES[to.name];
     document.title = TITLES[to.name] + " | הסורק";
     $("back").hidden = !(to.name === "item" || to.name === "settings" || (to.name === "stock" && to.id));
@@ -54,7 +83,7 @@ async function show(quiet = false) {
     for (const a of $("tabs").children) { if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     view.setAttribute("aria-busy", "true");
   }
-  const slow = quiet ? 0 : setTimeout(() => { if (mine === turn) view.replaceChildren(el("p", {class: "loading"}, "טוען…")); }, 150);
+  const slow = quiet ? 0 : setTimeout(() => { if (mine === turn && !drags.busy()) { leave(); view.replaceChildren(el("p", {class: "loading"}, "טוען…")); } }, 150);
   let next;
   try {
     next = await screen(to);
@@ -69,17 +98,22 @@ async function show(quiet = false) {
   clearTimeout(slow);
   if (mine !== turn) return;
   const strip = () => [...view.querySelectorAll(".filters, .indexes")], places_ = drawn === to.name ? strip().map((x) => x.scrollLeft) : [];
-  view.classList.toggle("still", quiet);                 // the same screen again does not play its entrance
+  view.classList.toggle("still", quiet || drags.busy());  // the same screen again, or one a drag uncovered, does not play its entrance
+  leave();
   view.replaceChildren(next);
+  drawnAt = depth;
   strip().forEach((x, i) => { if (places_[i]) x.scrollLeft = places_[i]; });
   drawn = to.name;
   view.removeAttribute("aria-busy");
   fresh();
-  if (!quiet) scrollTo(0, places.get(address) || 0);
+  if (!quiet) { scrollTo(0, places.get(address) || 0); drags.settle(); }
   if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
 }
 function signIn() {
   frame(false);
+  drags.settle();
+  pages.clear();
+  drawnAt = -1;
   view.removeAttribute("aria-busy");
   view.replaceChildren(views.login(async () => { forget(); shown = {}; await show(); warm(); }));
 }
@@ -87,8 +121,7 @@ function signIn() {
 // New data came behind a screen: draw it again, but never under a finger, over a word half typed,
 // or over something the owner opened.
 let touching = false, waits = false, due = 0;
-const signedOut = () => document.body.classList.contains("signed-out");
-const inUse = () => touching || $("viewer").open || view.querySelector("details[open]")
+const inUse = () => touching || drags.busy() || $("viewer").open || view.querySelector("details[open]")
   || [...view.querySelectorAll("input[type=text], input[type=search], textarea")].some((x) => x.value) || (document.activeElement && /^(SELECT|INPUT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.id !== "add");
 function redraw(after = 60) {
   clearTimeout(due);

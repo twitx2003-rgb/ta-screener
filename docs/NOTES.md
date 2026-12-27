@@ -271,6 +271,10 @@ read the section you need here.
   last copy, and the network is asked behind it (`api.js`: `get`, `feed.ready`, `watch`); a screen is drawn
   again only when something changed, never under a finger (`main.js`: `redraw`). Tabs answer on the way
   down; a stock's data is asked for on the way down. No endless animation that repaints.
+- Back (owner, 2026-12-27: "a drag from the right to the left, like an iPhone's"): `js/swipe.js`; the screen
+  before shows underneath (`main.js` keeps the last ones as they stood). Every address carries its number in
+  `history.state.n`, so back never leaves the app. Charts and sideways strips keep their own drag, but for
+  the screen's edge; an open picture closes.
 - Logos: `market/logos.py`, from Finnhub's profiles, 150 new ones a night (`app.yml` by hand: all).
 - News: beside what is sent, every pick of importance 3 up (`xnews.for_app`, `Feed.fill`), silent.
 - To try it: `tests/app_dev/` (made-up companies; the real function over a folder that plays GitHub).

@@ -49,13 +49,13 @@ button, a, label, summary { touch-action: manipulation; }
 /* ------------------------------------------------------------ frame */
 .bar { position: sticky; inset-block-start: 0; z-index: 3; display: flex; align-items: center; gap: .25rem; min-height: 4rem;
   padding: env(safe-area-inset-top) var(--side) 0; background: var(--ground); }
-.bar h1 { font-size: 1.75rem; font-weight: 800; line-height: 1.2; letter-spacing: -.01em; }
+.bar h1, .bar-title { margin: 0; font-size: 1.75rem; font-weight: 800; line-height: 1.2; letter-spacing: -.01em; }
 .fresh { margin-inline-start: auto; font-size: .8125rem; color: var(--soft); }
 .fresh.old { color: var(--down); font-weight: 600; }
 .icon-button { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; flex: none; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--soft); cursor: pointer; }
 .icon-button:hover { color: var(--ink); background: var(--sunk); }
 .bar .icon-button:first-child { margin-inline-start: -.75rem; } .bar .icon-button:last-child { margin-inline-end: -.625rem; }
-main { padding: .25rem var(--side) calc(var(--tabs) + var(--float) + 2.5rem); max-width: 46rem; margin-inline: auto; }
+main, .under .page { padding: .25rem var(--side) calc(var(--tabs) + var(--float) + 2.5rem); max-width: 46rem; margin-inline: auto; }
 .tabs { position: fixed; inset-inline: .75rem; inset-block-end: var(--float); z-index: 3; display: grid; grid-template-columns: repeat(5, 1fr); max-width: 30rem; margin-inline: auto; padding: .25rem;
   border-radius: 2rem; background: var(--glass); -webkit-backdrop-filter: blur(18px) saturate(1.7); backdrop-filter: blur(18px) saturate(1.7); border: 1px solid var(--edge); box-shadow: 0 8px 28px rgb(0 0 0 / .14); }
 .tabs a { display: grid; justify-items: center; align-content: center; gap: .0625rem; height: calc(var(--tabs) - .5rem); border-radius: 1.75rem; font-size: .75rem; font-weight: 500; color: var(--ink); text-decoration: none; }
@@ -258,6 +258,12 @@ details { margin-block-start: .75rem; } summary { min-height: 2.75rem; padding-b
   .bar { max-width: 46rem; margin-inline: auto; } .toast { inset-block-end: 1.5rem; }
   .stage img { width: auto; max-width: 100%; max-height: 80dvh; } .stage img.near { width: 180%; max-width: none; max-height: none; }
 }
+/* a drag back (js/swipe.js): the screen and its bar move over the one before, the tabs stay */
+.under { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; background: var(--ground); }
+.under::after { content: ""; position: absolute; inset: 0; background: rgb(0 0 0 / .08); }
+.under .bar { position: relative; }
+.dragging main { position: relative; z-index: 1; min-height: 100dvh; background: var(--ground); box-shadow: 0 0 24px rgb(0 0 0 / .22); }
+.viewer.dragged::backdrop { background: none; }
 /* the finger is answered at once, on the way down; only the way back is eased */
 .tabs a, button, .filters a, .chips a, .card, .row, .mine .stock-link, .found .stock-link { transition: transform .16s ease-out, background-color .16s ease-out, opacity .16s; }
 .tabs a:active, .filters a:active, .chips a:active, button:active:not(:disabled) { transform: scale(.95); transition-duration: 0s; }
