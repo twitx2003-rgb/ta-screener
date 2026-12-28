@@ -54,13 +54,13 @@ jobs:
           python -u run.py --live-study > "$RUNNER_TEMP/study.log" 2>&1 || code=$?
           grep -h '^live-study: ' "$RUNNER_TEMP/study.log" || true
           if [ "$code" -ne 0 ]; then
-            grep -oE '[A-Z][A-Za-z]*(Error|Exception|Failed)' "$RUNNER_TEMP/study.log" | tail -n 1
+            grep -oE '[A-Z][A-Za-z]*(Error|Exception|Failed)|[a-z_]+[.]py", line [0-9]+' "$RUNNER_TEMP/study.log" | tail -n 6
           fi
           # what was sent and the breakout-line rule (tascreen/line_study.py)
           python -u run.py --line-study > "$RUNNER_TEMP/line.log" 2>&1 || code=$?
           grep -h '^line-study: ' "$RUNNER_TEMP/line.log" || true
           if [ "$code" -ne 0 ]; then
-            grep -oE '[A-Z][A-Za-z]*(Error|Exception|Failed)' "$RUNNER_TEMP/line.log" | tail -n 1
+            grep -oE '[A-Z][A-Za-z]*(Error|Exception|Failed)|[a-z_]+[.]py", line [0-9]+' "$RUNNER_TEMP/line.log" | tail -n 6
           fi
           exit "$code"
 

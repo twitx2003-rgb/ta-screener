@@ -69,7 +69,7 @@ def outcome(bars: pd.DataFrame, n: int, line: float, entry: float) -> dict[str, 
     close = bars["close"].to_numpy(float)
     out: dict[str, Any] = {"fell_back": bool(close[n] < line)}          # the day ended under the line
     done = n + HORIZON < len(close)
-    out["ret"] = (close[n + HORIZON] / entry - 1) * 100 if done else None
+    out["ret"] = float((close[n + HORIZON] / entry - 1) * 100) if done else None
     out["under_line"] = bool((close[n:n + HORIZON + 1] < line).any()) if done else None
     return out
 

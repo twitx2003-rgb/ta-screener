@@ -36,6 +36,8 @@ def test_what_became_of_an_alert():
     got = live_study.outcome(bars, 0, 100.0, 100.0)
     assert got == {"fell_back": False, "ret": pytest.approx(10.0), "under_line": True}
     assert live_study.outcome(bars, 10, 100.0, 100.0)["ret"] is None                 # not ten sessions yet
+    day = {"day": date(2026, 1, 5), "session": date(2026, 1, 6), "average": 0.5, "rows": [{**_row("A:1"), **got}]}
+    json.dumps(live_study.summarise([day], per_pattern=2))                            # 2026-12-28: numpy's numbers did not
 
 
 def _row(symbol, pattern="flag", crossed=True, ret=1.0, **off):

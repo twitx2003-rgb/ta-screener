@@ -88,7 +88,7 @@ def average_stock(store: Store, symbols: list[str], bars_of: Callable[[str], Any
             if math.isfinite(r):
                 total[day] += r
                 count[day] += 1
-    return {d: total[d] / n for d, n in count.items() if n >= 20}
+    return {d: float(total[d]) / n for d, n in count.items() if n >= 20}
 
 
 def breakouts(ledger: pd.DataFrame, bars_of: Callable[[str], Any], average: dict[date, float], *, skip: set[str],
@@ -112,7 +112,7 @@ def breakouts(ledger: pd.DataFrame, bars_of: Callable[[str], Any], average: dict
             if np.mean(volume[max(0, i + 1 - volume_days):i + 1]) < min_volume or days[i + 1] not in average or not atr[i] > 0:
                 continue
             seen.add(i)                                    # two patterns of one stock on one day: one trade
-            ret = (close[i + 1 + HORIZON] / opened[i + 1] - 1) * 100
+            ret = float((close[i + 1 + HORIZON] / opened[i + 1] - 1) * 100)
             out.append({"day": days[i], "gap": (closed / line - 1) * 100, "stretched": bool((close[i] - mean50[i]) / atr[i] > max_over_50_atr),
                         "ret": ret, "over": ret - average[days[i + 1]], "outcome": r["outcome"]})
     return out
