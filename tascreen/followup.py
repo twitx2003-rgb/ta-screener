@@ -300,5 +300,8 @@ def run_notice(store: Store, target: date, bot: Any, names: dict[str, str],
         bot.send(notice(target, news, names), html=True)
     write(store.root, {**mark(items, state, target), "day": target.isoformat()})
     push(path(store.root), "follow-up sent")               # never twice, even if the run dies
+    # the steps in counts too, so that a night with nothing to tell can be believed (2026-12-28)
     return {"status": "sent" if news else "nothing ended", "followed": len(items),
+            "with_exit": sum("exit" in x for x in items), "with_target": sum("target" in x for x in items),
+            "ended": sum(bool(x["event"]) for x in newest(items)), "sent_again": len(ended(items, state, target)) - len(news),
             "exits": sum(x["event"] == "exit" for x in news), "targets": sum(x["event"] == "target" for x in news)}

@@ -30,13 +30,17 @@ def test_the_live_watch_is_started_only_when_due_and_missing(monkeypatch, capsys
     monday_night = datetime(2026, 1, 6, 2, 0, tzinfo=timezone.utc)
 
     monkeypatch.setattr(github, "active_runs", lambda wf: 0)
-    for when in (saturday, monday_night):
+    short_day = datetime(2026, 12, 24, 18, 5, tzinfo=timezone.utc)           # 13:05 New York: closed at 13:00
+    for when in (saturday, monday_night, short_day):
         run.ensure_live(settings, now=when)
     assert started == []
     monkeypatch.setattr(github, "active_runs", lambda wf: 1)
     run.ensure_live(settings, now=monday_0800_ny)
     assert started == []
     monkeypatch.setattr(github, "active_runs", lambda wf: 0)
+    run.ensure_live(settings, now=datetime(2026, 12, 24, 17, 30, tzinfo=timezone.utc))
+    assert started == ["live.yml"]
+    started.clear()
     assert run.ensure_live(settings, now=monday_0800_ny) == 0 and started == ["live.yml"]
     assert capsys.readouterr().out.strip().splitlines()[-1] == "ensure-live: started (204)"
 

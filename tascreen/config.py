@@ -318,6 +318,10 @@ class XNewsSettings:
     # run, but judged together at most every `claude_every_minutes`, `claude_daily_cap` a day
     claude_daily_cap: int = 45
     claude_every_minutes: int = 30
+    # owner, 2026-12-28: a post that looks important is judged after this long instead (0: never),
+    # at most so many times a day, out of the same cap
+    claude_hot_minutes: int = 0
+    claude_hot_daily: int = 0
     # few, hand-picked stories (owner, 2026-09-28): at most `max_per_round` a round, and
     # `daily_max` regular ones a day spread over the news hours (a 5 always goes)
     max_per_round: int = 2
@@ -351,7 +355,7 @@ class XNewsSettings:
             raise ConfigError("xnews.accounts must be a list of Bluesky handles")
         object.__setattr__(self, "accounts", tuple(dict.fromkeys(handle_name(a) for a in raw)))
         for name in ("claude_evening_reserve", "min_importance", "weekend_min_importance", "daily_read_cap", "timeout_s", "claude_daily_cap",
-                     "claude_every_minutes", "max_per_round", "daily_max"):
+                     "claude_every_minutes", "claude_hot_minutes", "claude_hot_daily", "max_per_round", "daily_max"):
             object.__setattr__(self, name, int(getattr(self, name)))
         if not 1 <= self.min_importance <= 5:
             raise ConfigError("xnews.min_importance must be 1..5")
@@ -369,6 +373,10 @@ class XNewsSettings:
             raise ConfigError("xnews.claude_evening_reserve must be 0..claude_daily_cap")
         if not 10 <= self.claude_every_minutes <= 180:
             raise ConfigError("xnews.claude_every_minutes must be 10..180")
+        if not 0 <= self.claude_hot_minutes <= self.claude_every_minutes:
+            raise ConfigError("xnews.claude_hot_minutes must be 0..claude_every_minutes")
+        if not 0 <= self.claude_hot_daily <= self.claude_daily_cap:
+            raise ConfigError("xnews.claude_hot_daily must be 0..claude_daily_cap")
         if not 1 <= self.max_per_round <= 10:
             raise ConfigError("xnews.max_per_round must be 1..10")
         if not 1 <= self.daily_max <= 100:

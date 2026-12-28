@@ -8,7 +8,7 @@ name: xnews
 
 on:
   # GitHub's schedule is not reliable (2026-09-28: nothing fired from Saturday to Monday
-  # noon), so one run loops: a pass every 10 minutes (20 on the weekend) for 5.5 hours,
+  # noon), so one run loops: a pass every 5 minutes (20 on the weekend) for 5.5 hours,
   # then it starts its own continuation. These hourly starts only revive a broken chain:
   # while a loop runs they wait in the "xnews" group, and a newer one replaces them.
   schedule:
@@ -60,7 +60,7 @@ jobs:
       - name: Get the stored bars
         run: bash .github/xnews.sh bars
 
-      - name: Read, pick, send (a pass every 10 minutes for 5.5 hours)
+      - name: Read, pick, send (a pass every 5 minutes for 5.5 hours)
         env:
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}     # Sunday's earnings calendar
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -87,13 +87,13 @@ jobs:
               python -u run.py --xnews > "$RUNNER_TEMP/xnews.log" 2>&1 || true
               line=$(grep -h '^xnews: ' "$RUNNER_TEMP/xnews.log" | tail -n 1)
               # owner, 2026-12-09: a broken bot must not go silent. A pass that could not read the
-              # news says "alert=due" once, when three failed in a row (the count is kept in the
+              # news says "alert=due" once, when six failed in a row (the count is kept in the
               # state across runs: 2026-12-19..22 every 5.5-hour run alerted again); a pass that
               # died before its status line is counted here, within this run
               if [ -n "$line" ]; then fails=0; else fails=$((fails + 1)); fi
               case "$line" in
                 *alert=due*)
-                  python -u run.py --ci-alert "קריאת החדשות (שלוש פעמים ברצף לא הצלחתי לקרוא חדשות)" 2> /dev/null || true ;;
+                  python -u run.py --ci-alert "קריאת החדשות (שש פעמים ברצף לא הצלחתי לקרוא חדשות)" 2> /dev/null || true ;;
               esac
               if [ "$fails" -eq 3 ]; then
                 python -u run.py --ci-alert "סבב החדשות" 2> /dev/null || true
@@ -128,7 +128,13 @@ jobs:
                 python -u run.py --ci-alert "לוח הדוחות השבועי" 2> /dev/null || true ;;
               *retrying*) bash .github/xnews.sh keep > /dev/null || true ;;
             esac
-            step=600
+            # what companies reported (tascreen/reports.py): a no-op outside the hours of the reports
+            rp=$(python -u run.py --reports 2> /dev/null | grep -h '^reports: ' || true)
+            case "$rp" in
+              *"not now"*|"") ;;
+              *) echo "$rp"; bash .github/xnews.sh keep > /dev/null || echo "xnews state: could not keep" ;;
+            esac
+            step=300
             if [ "$(date -u +%u)" -ge 6 ]; then step=1200; fi
             if [ $(( $(date +%s) + step )) -ge "$end" ]; then break; fi
             sleep "$step"

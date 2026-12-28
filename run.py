@@ -152,6 +152,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--keep-schedules", action="store_true",
                         help="GitHub Actions (xnews.yml, Sundays): turn the scheduled workflows on again, "
                              "before GitHub turns them off after 60 quiet days")
+    parser.add_argument("--reports", action="store_true",
+                        help="what companies reported since the last pass (tascreen/reports.py); counts to the log")
+    parser.add_argument("--reports-check", action="store_true",
+                        help="whether Finnhub's calendar and the SEC answer (tascreen/reports.py): counts only")
+    parser.add_argument("--line-study", action="store_true",
+                        help="what was sent, month by month, and the breakout-line rule on the past "
+                             "(tascreen/line_study.py) -> the owner's app, counts to the log")
     parser.add_argument("--live-study", action="store_true",
                         help="What blocks the live breakout alerts: the saved scans replayed with and without "
                              "each filter (tascreen/live_study.py) -> the owner's app, counts to the log")
@@ -751,6 +758,12 @@ def ci_tick(settings, limit: int | None, max_minutes: float | None) -> int:
         step("setups_list", lambda: _setups_list(settings, store, target))
         if settings.setups_list.coach:
             step("setups_coach", lambda: _setups_coach(settings, store, target))
+    if _feed(settings) == "market":
+        try:                                 # the days of the reports: never a reason to fail the night
+            summary["reports"] = _reports_ahead(settings, store, target)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("the coming reports were not read")
+            summary["reports"] = {"status": "failed", "error": type(exc).__name__}
     if settings.alerts.enabled and settings.alerts.followup:
         step("weekly", lambda: _weekly_summary(settings, store, target))
     step("market", lambda: _market_snapshot(settings, store, target))
@@ -853,6 +866,11 @@ def _app_data(settings, store, logos: int = 150) -> dict:
     files = appdata.build(store, view, benchmark=settings.flow.benchmark,
                           break_atr=float(analyst_rules()["support_break_atr"]),
                           line_pct=(settings.alerts.verge_pct, settings.alerts.max_above_pct))
+    try:                                     # the days of the reports, of every stock (the screens show their own)
+        days = json.loads((store.root / "reports.json").read_text(encoding="utf-8")).get("coming") or {}
+        files["reports.json"] = json.dumps(days, separators=(",", ":")).encode()
+    except (OSError, ValueError):
+        log.info("no days of reports are saved yet")
     done = {"status": "saved", **appdata.publish(feed, files, datetime.now(timezone.utc).date())}
     for name, extra in (("analyses", lambda: _app_analyses(settings, store, view, feed, files)),
                         ("news", lambda: {"news": _app_news(settings, feed)}),
@@ -1862,7 +1880,7 @@ def ci_live(settings, max_minutes: float) -> int:
     import time as clock
     from datetime import datetime, timedelta, timezone
 
-    from tascreen import alerts, github, notify
+    from tascreen import alerts, github, notify, price_alerts
     from tascreen.errors import ProviderError
     from tascreen.market_hours import live_session, next_open, session_bounds
     from tascreen.patterns.rules import load_rules
@@ -1908,13 +1926,13 @@ def ci_live(settings, max_minutes: float) -> int:
     near, far = [s for s in near if ok(s)], [s for s in far if ok(s)]
     client = make_tradingview(settings)
     holdings = _holdings(settings, store, client, day)      # priced every pass
-    near = near + [s for s in holdings if s not in near]
-    far = [s for s in far if s not in holdings]
     owner = notify.tag(notify.owner_from_environment(), "lists") or bot
+    book = price_alerts.Book.from_environment()             # the owner's own price alerts
+    silent: dict[str, int] = {}                             # a stock of theirs -> passes without a price
     summary.update(watched=len(near) + len(far), watched_near=len(near), watched_far=len(far),
-                   holdings=len(holdings), holding_alerts=0, data_delay_min=None)
-    if not near and not far:
-        return finish("nothing near a breakout line")
+                   holdings=len(holdings), holding_alerts=0, price_alerts=0, data_delay_min=None)
+    # with nothing to watch it goes on all the same: the index moves, and what the owner adds to a
+    # list or asks for in the app during the session (ending here, it was only started again)
     delays: list[float] = []
     ends = session_bounds(day, tz)[1] + timedelta(minutes=after)
     hand_over = started + timedelta(minutes=max_minutes)
@@ -1935,16 +1953,27 @@ def ci_live(settings, max_minutes: float) -> int:
             status = github.dispatch("live.yml", {"continued": "yes"})
             return finish(f"handed over ({status})", 0 if status == 204 else 1)
         pass_started = clock.monotonic()
-        # the stocks near their line every pass; the farther ones every `far_every`-th
-        watch = near + (far if summary["passes"] % cfg.far_every == 0 else [])
+        if summary["passes"] and _feed(settings) == "market":     # a list edited in the app since
+            holdings = _holdings(settings, store, client, day)
+            summary["holdings"] = len(holdings)
+        wanted = book.read()
+        # the stocks near their line every pass; the farther ones every `far_every`-th; the owner's
+        # lists and price alerts every pass, but for one that three passes had no price for
+        mine = [s for s in dict.fromkeys([*holdings, *(a["symbol"] for a in wanted)]) if silent.get(s, 0) < 3]
+        watch = list(dict.fromkeys([*near, *mine, *(far if summary["passes"] % cfg.far_every == 0 else [])]))
         try:
-            got = client.with_session(lambda session: alerts.fetch_live_prices(
+            got = {"prices": {}, "seconds": [], "failed": 0} if not watch else client.with_session(lambda session: alerts.fetch_live_prices(
                 session, watch, day, tz, concurrency=settings.bars.concurrency,
                 measure_delay=summary["passes"] % DELAY_EVERY_PASSES == 0))
         except (ProviderError, OSError, TimeoutError, ExceptionGroup) as exc:
             log.warning("a price pass failed: %s", type(exc).__name__)
             summary["failed_passes"] += 1
             got = {"prices": {}, "seconds": [], "failed": 0, "delay_min": None}
+        if got["prices"]:
+            for s in mine:
+                silent[s] = 0 if s in got["prices"] else silent.get(s, 0) + 1
+        if wanted:
+            summary["price_alerts"] += _price_alerts(settings, book, wanted, got["prices"], store, day, sent)
         summary["passes"] += 1
         if got.get("delay_min") is not None:
             delays.append(got["delay_min"])
@@ -2231,14 +2260,21 @@ def _setups_open(settings, client, store, day, owner) -> dict:
 
 
 def _holdings(settings, store, client, day) -> list[str]:
-    """The owner's watchlist symbols (tascreen/watchlist.py): read from TradingView once a
-    trading day and kept in data/watchlist.json; the kept list if TradingView fails."""
+    """The stocks of ALL the owner's lists (owner, 2026-12-28; until then the main one alone), as
+    they are now, kept in data/watchlist.json. With TradingView as the source: its one list, read
+    once a trading day; the kept list if TradingView fails."""
     from tascreen import watchlist
+    from tascreen.market import lists
 
     cfg = settings.watchlist
     if not cfg.enabled or not cfg.id:
         return []
     kept = watchlist.read(store.root)
+    if _feed(settings) == "market":
+        symbols = watchlist.stocks_of(lists.Lists(store.root, lists.remote_from_environment()).owners())
+        if symbols != kept.get("symbols") or kept.get("day") != day.isoformat():
+            watchlist.write(store.root, {"id": cfg.id, "name": "", "symbols": symbols, "day": day.isoformat()})
+        return symbols
     if kept.get("day") == day.isoformat() and kept.get("id") == cfg.id:
         return list(kept.get("symbols") or [])
     try:
@@ -2288,6 +2324,34 @@ def _holding_alerts(settings, owner, client, store, view, got, holdings, day, se
     if changed:
         alerts.write_sent(store, day, sent)
         push_token_file(alerts.sent_path(store, day), "watchlist alerts sent")
+
+
+def _price_alerts(settings, book, wanted, prices, store, day, sent) -> int:
+    """The owner's own price alerts that this pass's prices reached (tascreen/price_alerts.py): told
+    once each, then taken off the list. Returns how many."""
+    from tascreen import alerts, notify, price_alerts
+    from tascreen.errors import ProviderError
+    from tascreen.tv.mcp_client import push_token_file
+
+    told = sent.setdefault("price_alerts", [])
+    reached = [a for a in price_alerts.reached(price_alerts.settled(wanted), prices) if a["id"] not in told]
+    bot = notify.tag(notify.owner_from_environment(), "price")
+    if not reached or bot is None:
+        return 0
+    done = []
+    for one in reached:
+        try:
+            bot.send(price_alerts.message(one, prices[one["symbol"]]), html=True)
+        except (ProviderError, OSError) as exc:  # the watch goes on; the next pass tries again
+            log.warning("a price alert was not sent: %s", type(exc).__name__)
+            break
+        done.append(one["id"])
+        told.append(one["id"])                  # not again even if it could not be taken off the list
+        alerts.write_sent(store, day, sent)
+    if done:
+        push_token_file(alerts.sent_path(store, day), "price alerts sent")
+        book.remove(done)
+    return len(done)
 
 
 def _session_move(settings, client, bot, store, day, sent, history, summary) -> None:
@@ -2392,16 +2456,18 @@ def ensure_live(settings, now=None) -> int:
     """GitHub's schedule is not reliable (2026-09-28: nothing fired for two days), so the X
     news loop checks every pass that the live watch (pre-market reports, then the session)
     runs when it should, and starts it if not. One status line."""
-    from datetime import datetime, time as clock_time, timezone
+    from datetime import datetime, time as clock_time, timedelta, timezone
     from zoneinfo import ZoneInfo
 
     from tascreen import github
-    from tascreen.market_hours import is_trading_day
+    from tascreen.market_hours import is_trading_day, session_bounds
 
     now = now or datetime.now(timezone.utc)
     local = now.astimezone(ZoneInfo(settings.market.timezone))
-    if not settings.alerts.enabled or not is_trading_day(local.date()) \
-            or not clock_time(7, 20) <= local.time() < clock_time(15, 50):
+    # until ten minutes before the session's own close: on 2026-12-24, a short day (13:00), the
+    # watch was started again and again until 15:50 and each run ended at once
+    if not settings.alerts.enabled or not is_trading_day(local.date()) or local.time() < clock_time(7, 20) \
+            or now >= session_bounds(local.date(), settings.market.timezone)[1] - timedelta(minutes=10):
         print("ensure-live: not needed now")
         return 0
     active = github.active_runs("live.yml")
@@ -2485,6 +2551,100 @@ def _ensure_run(name: str, workflow: str, since, inputs: dict, *, tries: int, ga
     return 0 if status == 204 else 1
 
 
+def reports_pass(settings) -> int:
+    """`--reports` (the news loop, every pass): what companies reported (tascreen/reports.py). Counts only."""
+    import os
+    from datetime import datetime, timezone
+
+    from tascreen import notify, reports
+    from tascreen.llm import ClaudeCodeLLM
+    from tascreen.market import companies, lists
+    from tascreen.store import Store
+
+    now = datetime.now(timezone.utc)
+    if not reports.hours(now):
+        print("reports: not now")
+        return 0
+    key, bot = (os.environ.get("FINNHUB_API_KEY") or "").strip(), notify.tag(notify.owner_from_environment(), "reports")
+    if not key or bot is None:
+        print("reports: not configured")
+        return 0
+    cfg = settings.xnews
+    try:
+        store = Store(settings.data_dir)
+        found = store.latest_universe()
+        out = reports.run(now=now, record_path=reports.path(settings.data_dir), finnhub=companies.Finnhub(key),
+                          universe=None if found is None else found[1], mine=reports.followed(lists.remote_from_environment()),
+                          release=reports.Sec().release, send=lambda text: bot.send(text, html=True),
+                          llm_factory=lambda: ClaudeCodeLLM(model=cfg.model, effort=cfg.effort, timeout_s=cfg.timeout_s))
+    except Exception as exc:  # noqa: BLE001 - this log is public: the class name only
+        log.exception("the companies' reports were not read")
+        print(f"reports: failed ({type(exc).__name__})")
+        return 1
+    print("reports: " + " ".join(f"{k}={v}" for k, v in out.items()))
+    return 0
+
+
+def reports_check() -> int:
+    """`--reports-check` (live-study.yml): do the sources of the reports answer from a runner? A big
+    company's last quarter is looked for. Counts and error class names only."""
+    import os
+    from datetime import date, timedelta
+
+    from tascreen import reports
+    from tascreen.market.companies import Finnhub
+
+    def tried(what):
+        try:
+            return what()
+        except Exception as exc:  # noqa: BLE001 - told by its class name, and by the status
+            return f"{type(exc).__name__}{getattr(exc, 'status', '')}"
+
+    finnhub, sec, today = Finnhub((os.environ.get("FINNHUB_API_KEY") or "").strip()), reports.Sec(), date.today()
+
+    def calendar():
+        for back in range(1, 60):            # the last day with results
+            if (day := today - timedelta(days=back)).weekday() < 5 and (rows := finnhub.results(day)):
+                return {"rows": len(rows), "with_forecast": sum(r["eps_forecast"] is not None for r in rows),
+                        "with_revenue": sum(r["revenue"] is not None for r in rows)}
+        return "nothing"
+
+    def release():
+        found = sec.release("AAPL", today - timedelta(days=100))
+        return "not found" if found is None else {"characters": len(found[0])}
+
+    print("reports-check: " + json.dumps({"finnhub": tried(calendar), "sec": tried(release)}))
+    return 0
+
+
+def _reports_ahead(settings, store, target) -> dict:
+    """Every evening: the days of the coming reports (for the app, data/reports.json), and a notice
+    of the owner's stocks that report before the next evening. Counts only."""
+    import os
+
+    from tascreen import notify, reports, setups_list
+    from tascreen.market import companies, lists
+
+    key = (os.environ.get("FINNHUB_API_KEY") or "").strip()
+    if not key:
+        return {"status": "no key"}
+    kept = reports.read(store.root / "reports.json")
+    if kept.get("day") != target.isoformat():
+        kept = {**kept, "day": target.isoformat(), "coming": reports.coming(companies.Finnhub(key), target)}
+        reports.write(store.root / "reports.json", kept)
+    out = {"status": "saved", "coming": len(kept["coming"])}
+    if kept.get("told") == target.isoformat():
+        return {**out, "status": "already told"}
+    own = {s.split(":")[-1] for one in lists.Lists(store.root, lists.remote_from_environment()).owners() for s in one.get("symbols") or []}
+    bots = {e["symbol"].split(":")[-1] for e in setups_list.read(store.root).get("entries") or []}
+    soon = reports.soon(kept["coming"], target, own, bots)
+    bot = notify.tag(notify.owner_from_environment(), "reports")
+    if soon and bot is not None:
+        bot.send(reports.ahead_message(target, soon), html=True)
+    reports.write(store.root / "reports.json", {**kept, "told": target.isoformat()})
+    return {**out, "soon": len(soon)}
+
+
 def live_study(settings) -> int:
     """What blocks the live alerts (tascreen/live_study.py): the numbers to the owner, counts here."""
     from tascreen import live_study as study
@@ -2498,6 +2658,22 @@ def live_study(settings) -> int:
     if owner is not None:
         owner.send(study.message(report), html=True)
     print("live-study: " + ("sent" if owner is not None else "telegram not configured"))
+    return 0
+
+
+def line_study(settings) -> int:
+    """What was sent and the breakout-line rule, on the past (tascreen/line_study.py): the numbers to
+    the owner, counts here."""
+    from tascreen import line_study as study
+    from tascreen import notify
+
+    report = study.run(settings)
+    study.save(settings.data_dir, report)
+    print("line-study: " + json.dumps(study.public(report)))
+    owner = notify.tag(notify.owner_from_environment(), "system")
+    if owner is not None:
+        owner.send(study.message(report), html=True)
+    print("line-study: " + ("sent" if owner is not None else "telegram not configured"))
     return 0
 
 
@@ -2928,7 +3104,7 @@ def x_latest(settings, minutes: int) -> int:
 def xnews_pass(settings) -> int:
     from datetime import datetime, timezone
 
-    from tascreen import xnews
+    from tascreen import reports, xnews
     from tascreen.llm import ClaudeCodeLLM
     from tascreen.notify import from_environment, owner_from_environment, tag
 
@@ -2953,12 +3129,13 @@ def xnews_pass(settings) -> int:
         state_path=state_path, now=now,
         min_importance=cfg.min_importance, daily_read_cap=cfg.daily_read_cap,
         weekend_min_importance=cfg.weekend_min_importance,
-        llm_daily_cap=cfg.claude_daily_cap, llm_min_interval_s=cfg.claude_every_minutes * 60,
+        llm_daily_cap=max(0, cfg.claude_daily_cap - reports.calls_today(settings.data_dir, now)), llm_min_interval_s=cfg.claude_every_minutes * 60,
         max_per_round=cfg.max_per_round, daily_max=cfg.daily_max,
         holdings=_saved_holdings(settings), send_private=_private_sender(),
         night_hours=(cfg.night_start, cfg.night_end), night_min_importance=cfg.night_min_importance,
         night_max_per_round=cfg.night_max_per_round,
         llm_evening_reserve=cfg.claude_evening_reserve,
+        hot_interval_s=cfg.claude_hot_minutes * 60 if cfg.claude_hot_minutes else None, hot_daily_max=cfg.claude_hot_daily,
         tell=owner.send if owner is not None else None)
     if summary["judged"] and getattr(bot, "app", None) is not None:
         try:
@@ -3046,6 +3223,9 @@ def main(argv: list[str] | None = None) -> int:
         (args.ensure_nightly, lambda: ensure_nightly(settings)),
         (args.keep_schedules, keep_schedules),
         (args.live_study, lambda: live_study(settings)),
+        (args.line_study, lambda: line_study(settings)),
+        (args.reports, lambda: reports_pass(settings)),
+        (args.reports_check, lambda: reports_check()),
         (args.check_keys, lambda: check_keys(settings)),
         (args.digest, lambda: digest(settings)),
         (args.digest_now, lambda: digest(settings, force=True)),

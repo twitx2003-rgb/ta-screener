@@ -2,7 +2,7 @@
 // under its name, last price and change beside each stock, sorting, sections, colour flags, a drag to
 // move or to delete. A change shows at once and is saved behind it (web/vercel/_app/lists.js).
 import {again, file, get, learn, post} from "./api.js";
-import {badge, el, icon, isNumber, move, num, price, ticker, toast} from "./dom.js";
+import {badge, el, icon, isNumber, move, num, price, reportSoon, ticker, toast} from "./dom.js";
 import {slides} from "./swipe.js";
 
 const COLOURS = [["red", "אדום"], ["blue", "כחול"], ["green", "ירוק"], ["orange", "כתום"], ["purple", "סגול"], ["cyan", "תכלת"], ["pink", "ורוד"]];
@@ -57,7 +57,7 @@ function remove(one, symbol) {
 const sheet = document.getElementById("sheet");
 sheet.addEventListener("click", (e) => { if (e.target === sheet) sheet.close(); });
 addEventListener("hashchange", () => sheet.close());
-function open(title, ...children) {
+export function open(title, ...children) {
   sheet.setAttribute("aria-label", title);
   sheet.replaceChildren(el("div", {class: "sheet-in"}, el("div", {class: "sheet-head"}, el("h2", {}, title), el("button", {class: "icon-button", type: "button", "aria-label": "סגירה", on: {click: () => sheet.close()}}, icon("close"))), children));
   if (!sheet.open) sheet.showModal();
@@ -165,7 +165,8 @@ export async function into(symbol) {
 const SORTS = {symbol: "סימול", price: "מחיר", change: "שינוי"};
 const FIRST = {symbol: "symbol:up", price: "price:down", change: "change:down"}, OTHER = {up: "down", down: "up"};
 export async function screen(top) {
-  const box = el("div", {class: "wl"}), [, symbols, closes, done] = await Promise.all([get("lists"), maybe(file("symbols.json")), maybe(file("quotes.json")), maybe(file("analyses.json"))]);
+  const box = el("div", {class: "wl"}), [, symbols, closes, done, days] = await Promise.all([get("lists"), maybe(file("symbols.json")), maybe(file("quotes.json")), maybe(file("analyses.json")), maybe(file("reports.json"))]);
+  const under = (t) => [reportSoon(days, t) ? el("b", {class: "report-soon"}, `דוח ${reportSoon(days, t)}`, " ") : "", names.get(t) || ""];
   const names = new Map(symbols || []);
   for (const [t, a] of Object.entries(done || {})) if (a.stock && a.stock.name && !names.get(t)) names.set(t, a.stock.name);
   const quote = (t) => live.get(t) || (closes && closes[t]) || (done && done[t] && done[t].stock ? [done[t].stock.close, done[t].stock.change] : []);
@@ -187,7 +188,7 @@ export async function screen(top) {
     if (editing) return el("li", {class: "editing", "data-symbol": symbol}, handle(one, t), badge(t), el("span", {class: "wl-who"}, ticker(t), el("span", {class: "name"}, names.get(t) || "")),
       el("button", {class: "icon-button", type: "button", "aria-label": `סימון ${t} בצבע`, on: {click: () => flagMenu(symbol, colour)}}, colour ? mark : icon("flag")),
       el("button", {class: "icon-button", type: "button", "aria-label": `הוצאת ${t} מהרשימה`, on: {click: () => remove(one, symbol)}}, icon("bin")));
-    const link = el("a", {href: "#/stock/" + encodeURIComponent(t), class: "wl-quote", "data-symbol": symbol}, mark, badge(t), el("span", {class: "wl-who"}, ticker(t), el("span", {class: "name"}, names.get(t) || "")), cells(t));
+    const link = el("a", {href: "#/stock/" + encodeURIComponent(t), class: "wl-quote", "data-symbol": symbol}, mark, badge(t), el("span", {class: "wl-who"}, ticker(t), el("span", {class: "name"}, under(t))), cells(t));
     return el("li", {}, one.id ? slides(link, () => remove(one, symbol)) : link);
   }
   function heading(one, head) {

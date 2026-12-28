@@ -37,7 +37,7 @@ Talk to the owner in simple Hebrew. Code, comments and commits stay in English.
   a no-op when not due; `--digest-now` to try), three tries a morning at most.
 - **Weekend (Saturday, Sunday in New York):** only 4-5, dramatic or what matters for the
   coming week (`weekend_min_importance`, `WEEKEND_NOTE`).
-- **Hours:** 07:00-03:00 Israel time (04-24 UTC); a pass every 10 minutes on weekdays,
+- **Hours:** 07:00-03:00 Israel time (04-24 UTC); a pass every 5 minutes on weekdays,
   20 on weekends. After a gap at most the last 4.5 hours are read (`MAX_LOOKBACK_S`): no
   morning flood.
 - **The message:** one short Hebrew sentence (about 15 words), then 💡 a short analysis
@@ -50,11 +50,16 @@ Talk to the owner in simple Hebrew. Code, comments and commits stay in English.
 - **Claude's share:** at most 60 calls a day, 15 of them kept for after the close, when the
   reports come out (2026-11-03), judged together every 30 minutes (`claude_daily_cap`,
   `claude_evening_reserve`, `claude_every_minutes`). Do not raise these without asking.
+- **Sooner (owner, 2026-12-28):** a post that looks important (`urgent.hot`) or names a stock of the
+  owner's lists is judged after 5 minutes, at most 12 such rounds a day, out of the same 60
+  (`claude_hot_minutes`, `claude_hot_daily`).
+- **The companies' reports** (`tascreen/reports.py`, `--reports` in the same loop): results against the
+  forecast, and up to 6 press releases a day summed up, whose calls come out of the same 60.
 - **No end date** (2026-12-22; `xnews.until` takes one, and then one notice goes out).
 - **When Claude cannot read** (the usage limit, a failure, the day's calls used up; owner, 2026-12-28): an
   urgent post goes as it is, in English, by plain rules (`tascreen/urgent.py`: one a pass, one of a kind in
   3 hours, 6 a day); the owner hears once after an hour without Claude, and once when it is back.
-- **When the source fails:** three failed passes in a row, counted across runs, and the group
+- **When the source fails:** six failed passes in a row (half an hour), counted across runs, and the group
   hears it once; the next alert only after a read worked again.
 
 ## How it runs

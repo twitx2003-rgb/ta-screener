@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tascreen import appfeed
+from tascreen import appfeed, price_alerts
 
 VERCEL = Path(__file__).resolve().parents[1] / "tascreen" / "web" / "vercel"
 TOKEN = "123456:" + "x" * 30
@@ -58,7 +58,7 @@ const phone = (host, n = 1) => { const e = crypto.createECDH("prime256v1"); e.ge
                claims: JSON.parse(Buffer.from(claims, "base64url"))};
   out.setup = (await ask("GET", "settings", {env: {}}))[0];
   out.stranger = {};
-  for (const [m, op] of [["GET", "feed"], ["GET", "file"], ["GET", "image"], ["GET", "lists"], ["GET", "settings"], ["GET", "market"], ["POST", "settings"], ["POST", "subscribe"], ["POST", "analyse"], ["POST", "list"], ["POST", "logout-all"]])
+  for (const [m, op] of [["GET", "feed"], ["GET", "file"], ["GET", "image"], ["GET", "lists"], ["GET", "settings"], ["GET", "market"], ["GET", "alarms"], ["POST", "alarm"], ["POST", "settings"], ["POST", "subscribe"], ["POST", "analyse"], ["POST", "list"], ["POST", "logout-all"]])
     out.stranger[m + " " + op] = (await ask(m, op, {b: {symbol: "NVDA", what: "add"}}))[0];
   const code = auth.code(token, NOW);
   out.codes = [];
@@ -87,6 +87,13 @@ const phone = (host, n = 1) => { const e = crypto.createECDH("prime256v1"); e.ge
   const made = (await change({what: "create", name: "  Two\n#words "}))[1].lists[1];
   out.lists2 = {made: made.name, saved: JSON.parse(files["lists:lists.json"]).lists[0]};
   out.added = (await change({what: "add", list: made.id, tickers: ["brk.b", "TINY"]}))[1];
+  // price alerts: the side by the price now (BRK.B is at 51), refused without a known stock
+  const alarm = async (b) => { const [status, data] = await ask("POST", "alarm", {b}); return [status, status === 200 ? data.alerts.map(({symbol, price, side}) => [symbol, price, side]) : null]; };
+  out.alarms = [await alarm({what: "add", ticker: "brk.b", price: 60}), await alarm({what: "add", ticker: "BRK.B", price: "40.5"}), await alarm({what: "add", ticker: "BRK.B", price: 60}),
+    await alarm({what: "add", ticker: "BRK.B", price: 51}), await alarm({what: "add", ticker: "BRK.B", price: "x"}), await alarm({what: "add", ticker: "TINY", price: 5}), await alarm({what: "other"})];
+  out.alarmsKept = JSON.parse(files["lists:price_alerts.json"]).alerts;
+  out.alarmGone = [await alarm({what: "remove", id: out.alarmsKept[0].id}), await alarm({what: "remove", id: "nothing"})];
+  out.alarmsRead = (await ask("GET", "alarms"))[1];
   out.listCalls = calls.map((c) => [c[0], JSON.parse(c[1].text)]); out.madeId = made.id;
   await change({what: "section", list: made.id, name: "Banks", at: 0}); await change({what: "add", list: made.id, symbols: ["X:Y"], at: 1});
   await change({what: "order", list: made.id, symbols: ["X:Y", "NOT:IN", "###Banks"]}); await change({what: "retitle", list: made.id, from: "###Banks", name: "Funds"});
@@ -96,6 +103,7 @@ const phone = (host, n = 1) => { const e = crypto.createECDH("prime256v1"); e.ge
   out.deleted = (await change({what: "delete", list: "7"}))[1].lists.map((l) => l.name);
   out.refused = [];
   for (const b of [{what: "add", list: "7", symbols: ["A:B"]}, {what: "add", list: made.id, tickers: ["x; rm"]}, {what: "add", list: made.id, symbols: ["<b>"]}, {what: "flag", symbol: "X:Y", colour: "red;"}, {what: "rename", list: made.id, name: " "}, {what: "drop"}, {}]) out.refused.push((await change(b))[0]);
+  charts.length = 0;                                     // the price alerts asked for prices too
   out.quotes = [(await ask("GET", "quotes", {q: {symbols: "BRK.B,ZZZ,../x"}}))[1], charts.sort(), (await ask("GET", "quotes", {q: {symbols: ""}}))[0]];
   // settings: only what is known, and again when somebody wrote in between
   conflict = 1;
@@ -183,6 +191,16 @@ def test_the_owners_lists_are_changed_at_once(result):
     assert second["symbols"] == copy["symbols"] == ["X:Y", "###Funds", "NYSE:BRK.B"] and copy["id"] != made
     assert result["after"]["flags"] == {"X:Y": "blue"} and result["deleted"] == ["Two words", copy["name"]]
     assert result["refused"] == [400] * 7
+
+
+def test_a_price_alert_is_set_and_taken_off(result):
+    up, down = ["NYSE:BRK.B", 60, "up"], ["NYSE:BRK.B", 40.5, "down"]
+    first, second, same, now, words, stranger, other = result["alarms"]
+    assert first == [200, [up]] and second == [200, [up, down]] and same == [200, [up, down]]
+    assert [x[0] for x in (now, words, stranger, other)] == [400] * 4
+    kept = price_alerts.clean({"alerts": result["alarmsKept"]})                 # what the live watch reads
+    assert [(a["symbol"], a["price"], a["side"]) for a in kept] == [tuple(up), tuple(down)] and len({a["id"] for a in kept}) == 2
+    assert result["alarmGone"] == [[200, [down]], [200, [down]]] and [a["price"] for a in result["alarmsRead"]["alerts"]] == [40.5]
 
 
 def test_prices_for_the_list_on_the_screen(result):

@@ -143,14 +143,23 @@ class Finnhub:
 
     def reports(self, day: date) -> list[dict[str, str]]:
         """The companies that report on `day`: [{"ticker", "when"}], "bmo" before the open, "amc"
-        after the close, "" unknown. A day at a time: one answer holds 1,500 rows at most, fewer
-        than a busy week has."""
+        after the close, "" unknown."""
+        return [{"ticker": str(r["symbol"]), "when": str(r.get("hour") or "")} for r in self._calendar(day)]
+
+    def results(self, day: date) -> list[dict[str, Any]]:
+        """The ones of `day` whose earnings a share are out: [{"ticker", "when", "eps",
+        "eps_forecast", "revenue", "revenue_forecast"}], None where Finnhub has no number."""
+        return [{"ticker": str(r["symbol"]), "when": str(r.get("hour") or ""), "eps": r["epsActual"],
+                 "eps_forecast": r.get("epsEstimate"), "revenue": r.get("revenueActual"),
+                 "revenue_forecast": r.get("revenueEstimate")} for r in self._calendar(day) if r.get("epsActual") is not None]
+
+    def _calendar(self, day: date) -> list[dict[str, Any]]:
+        """A day at a time: one answer holds 1,500 rows at most, fewer than a busy week has."""
         answer = self.http.json(self.CALENDAR, {"from": day.isoformat(), "to": day.isoformat()})
         rows = answer.get("earningsCalendar") if isinstance(answer, dict) else None
         if not isinstance(rows, list):
             raise ProviderError("finnhub: the earnings calendar has another shape")
-        return [{"ticker": str(r["symbol"]), "when": str(r.get("hour") or "")} for r in rows
-                if r.get("symbol") and r.get("date") == day.isoformat()]
+        return [r for r in rows if r.get("symbol") and r.get("date") == day.isoformat()]
 
 
 def next_reports(rows: pd.DataFrame, finnhub: Finnhub | None, today: date) -> pd.DataFrame:

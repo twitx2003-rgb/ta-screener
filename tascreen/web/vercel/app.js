@@ -8,22 +8,23 @@
 // notifications (_app/push.js) when a runner says there is a new message.
 "use strict";
 const auth = require("./_app/auth.js");
+const alarms = require("./_app/alarms.js");
 const listing = require("./_app/lists.js");
 const push = require("./_app/push.js");
 const {quotes} = require("./_app/quotes.js");
 const store = require("./_app/store.js");
 
 const WORKFLOWS = "https://api.github.com/repos/twitx2003-rgb/ta-screener/actions/workflows/";
-const KINDS = ["live", "evening", "opp", "followup", "lists", "market", "news", "analysis", "system"];
+const KINDS = ["live", "evening", "opp", "followup", "lists", "market", "news", "analysis", "system", "price", "reports"];
 const DEFAULTS = {
   generation: 1,
-  kinds: {live: true, evening: true, opp: true, followup: true, lists: true, market: true, analysis: true, system: true},
+  kinds: {live: true, evening: true, opp: true, followup: true, lists: true, market: true, analysis: true, system: true, price: true, reports: true},
   news: "all",                                         // "all" | "important" (the red ones) | "off"
   quiet: {on: false, from: "23:30", to: "07:30"},      // Israel time; off: the evening report comes at midnight
 };
 const DAY = /^\d{4}-\d\d-\d\d$/;
 const IMAGE = /^(?:img\/\d{4}-\d\d-\d\d|logos)\/[0-9a-f]{16}\.png$/;
-const FILE = /^(?:snapshot|symbols|quotes|logos|analyses|stocks\/[A-Z0])\.json$/;
+const FILE = /^(?:snapshot|symbols|quotes|logos|analyses|reports|stocks\/[A-Z0])\.json$/;
 const QUOTES_MAX = 60;
 const AT_ONCE = 30;                                     // stocks in one edit (market/lists.py)
 const TICKER = /^[A-Z][A-Z0-9]{0,5}(?:[.-][A-Z])?$/;
@@ -82,7 +83,7 @@ function isQuiet(quiet, now) {
 }
 
 function wanted(settings, message, now) {
-  if (message.kind === "analysis") return settings.kinds.analysis;      // the owner asked for it: quiet hours too
+  if (["analysis", "price"].includes(message.kind)) return settings.kinds[message.kind];      // the owner asked for it: quiet hours too
   if (isQuiet(settings.quiet, now)) return false;
   if (message.kind === "news") return settings.news === "all" || (settings.news === "important" && message.level >= 3);
   return settings.kinds[message.kind] !== false;
@@ -93,7 +94,7 @@ async function deliver(k, message, devices, now) {
   let sent = 0;
   await Promise.all(devices.map(async (d) => {
     try {
-      const status = await push.send(k.token, d, message, {now, urgent: ["live", "analysis"].includes(message.kind)});
+      const status = await push.send(k.token, d, message, {now, urgent: ["live", "analysis", "price"].includes(message.kind)});
       if (status === 404 || status === 410) gone.push(d.endpoint);
       else if (status >= 200 && status < 300) sent++;
     } catch { /* one phone out of reach does not cost the others */ }
@@ -144,6 +145,9 @@ const READS = {
       await store.json(k.state, "lists.json", "lists") || await store.json(k.state, "data/lists.json", "main"));
     return [200, listing.shown(data)];
   },
+  async alarms(k) {
+    return [200, alarms.shown(await cached("alarms", 5, () => store.json(k.state, "price_alerts.json", "lists")))];
+  },
   async quotes(k, q) {
     const tickers = [...new Set(String(q.symbols || "").split(","))].filter((t) => TICKER.test(t)).slice(0, QUOTES_MAX);
     if (!tickers.length) return [400, {error: "symbols"}];
@@ -193,6 +197,27 @@ const WRITES = {
     const question = String(body.question || "").replace(/\s+/g, " ").trim();
     if (question.length < 4 || question.length > 300) return [400, {error: "question", message: "כתוב שאלה של עד 300 תווים."}];
     return dispatch(k, "ask.yml", {question, chat: "app", message: ""});
+  },
+  // "tell me when it crosses this price": above or below is told by the price now
+  async alarm(k, body) {
+    let edit = {what: body.what, id: body.id, price: body.price}, now = 0;
+    if (body.what === "add") {
+      const ticker = String(body.ticker || "").toUpperCase();
+      if (!TICKER.test(ticker)) return [400, {error: "symbol", message: "זה לא סימול של מניה."}];
+      const path = `stocks/${ticker[0]}.json`, [shard, analyses, live] = await Promise.all([cached("file " + path, 120, () => store.json(k.state, path)),
+        cached("file analyses.json", 15, () => store.json(k.state, "analyses.json")), quotes([ticker])]);
+      const one = (shard || {})[ticker] || ((analyses || {})[ticker] || {}).stock || {};
+      edit.symbol = one.symbol;
+      now = live[ticker] ? live[ticker][0] : one.close;
+    }
+    try {
+      const saved = await store.update(k.state, "price_alerts.json", (before) => alarms.change(before, edit, now), "lists", "price alerts set in the app");
+      cache.delete("alarms");
+      return [200, alarms.shown(saved)];
+    } catch (error) {
+      if (error instanceof listing.Refused) return [400, {error: "alarm", message: error.message}];
+      throw error;
+    }
   },
   // the owner's lists, changed at once (_app/lists.js). A ticker the bot's data does not know is
   // looked up by a workflow, which also makes the analysis of a stock that has none.

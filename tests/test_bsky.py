@@ -118,7 +118,7 @@ def test_the_read_alert_goes_once_per_outage_across_runs(tmp_path):
                               now=NOW + timedelta(minutes=minutes), min_importance=4, daily_read_cap=1000,
                               fetch=lambda url: None)
 
-    alerts = [one(True, 10 * i).get("alert") for i in range(6)]          # six failed passes (two "runs")
-    assert alerts == [None, None, "due", None, None, None]               # the group hears it once
+    alerts = [one(True, 5 * i).get("alert") for i in range(9)]           # half an hour of failed passes, and on
+    assert alerts == [None] * 5 + ["due"] + [None] * 3               # the group hears it once
     assert one(False, 70).get("alert") is None                            # a read works: the count starts over
-    assert [one(True, 80 + 10 * i).get("alert") for i in range(3)] == [None, None, "due"]
+    assert [one(True, 80 + 5 * i).get("alert") for i in range(6)] == [None] * 5 + ["due"]

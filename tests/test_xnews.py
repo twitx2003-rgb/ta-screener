@@ -4,7 +4,7 @@ reader itself is in test_bsky.py."""
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -796,3 +796,17 @@ def test_a_bold_headline_over_the_news_line(tmp_path):
     assert sent[0].startswith("‏🔴 <b>מנכ&quot;ל זנטריקה מתפטר</b>\n‏סיפור 411 <a href=")
     state = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
     assert state["sent_recent"][-1]["topic"] == ""                         # not a valid key: no topic
+
+
+def test_an_important_post_is_judged_without_waiting_for_the_round(tmp_path):
+    """Owner, 2026-12-28: news sooner, out of the same calls a day."""
+    kw = {"llm_min_interval_s": 1800, "hot_interval_s": 300, "hot_daily_max": 1}
+    reads = [[row("1", text="A quiet day")], [row("2", text="Another quiet day")], [row("3", text="BREAKING: Acme to buy Zenith")],
+             [row("4", text="BREAKING: one more")]]
+    calls = [run(tmp_path, FakeReader(rows), picker(), [], now=NOW + timedelta(minutes=m), **kw)[0]
+             for rows, m in zip(reads, (0, 6, 12, 18))]
+    assert [c["judged"] for c in calls] == [1, 0, 2, 0]                     # the fourth: the day's one hot round was used
+    assert calls[2]["hot"] == 1 and calls[2]["claude_today"] == 2
+    from tascreen import urgent
+
+    assert urgent.hot("$ZQX names a new chief", ["ZQX"]) and not urgent.hot("A quiet day", ["ZQX"])

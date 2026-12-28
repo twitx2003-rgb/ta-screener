@@ -80,6 +80,8 @@ python tests/app_dev/seed.py DIR && node tests/app_dev/server.js DIR   # the app
 .venv\Scripts\python.exe run.py --outcomes --rebuild # rebuild it from the saved scans (+ backfill) made with the current rules
 .venv\Scripts\python.exe run.py --backfill-outcomes [--limit N]  # past breakouts, no look-ahead (~1.5 h, resumable)
 .venv\Scripts\python.exe run.py --live-study         # what blocks the live alerts (runners: live-study.yml)
+.venv\Scripts\python.exe run.py --line-study         # does it earn: what was sent, the breakout-line rule (same workflow)
+.venv\Scripts\python.exe run.py --reports            # what companies reported (the news loop); --reports-check: the sources
 .venv\Scripts\python.exe run.py --backfill-needed    # yes/no: rules changed since the backfill (backfill.yml)
 .venv\Scripts\python.exe run.py --analyze NVDA --no-llm    # facts, chart, Pine Script -> logs/analyses/
 .venv\Scripts\python.exe run.py --analyze NVDA --telegram  # + Hebrew text, sent to the bot (normal terminal only)
@@ -148,7 +150,7 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
     `tascreen/premarket.py`, with the market explainer `tascreen/explain.py`), then breakout
     crossings and sharp index moves during the session (Telegram);
   - `xnews.yml`: one looping run (5.5 h, then it dispatches its continuation; GitHub cron is
-    unreliable): news every 10 min 04-24 UTC (20 on weekends), read from the accounts'
+    unreliable): news every 5 min 04-24 UTC (20 on weekends), read from the accounts'
     Bluesky posts (`tascreen/bsky.py`: free, no key; until 2026-12-19 it was X through
     twitterapi.io, a paid reader that shut down for good, and three days passed with no news).
     `--ensure-live` starts live.yml if it is missing, and `--ensure-nightly` starts run.yml when no run since
@@ -197,7 +199,7 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   Since 2026-12-28 (owner: "alerts from the app, nothing from Telegram") the lists, the watchlist's alerts
   and the notes on a broken run go to the app alone too (`notify.OwnersApp`): on Telegram the bot only
   answers what is written to it, and gives the sign-in code. Every workflow that sends needs `APP_FEED`. Deleted: the big group's part, the daily deck
-  (its site stays as it was, on `gh-pages`), and the analyses Claude wrote after the evening report
+  (its site was taken down on 2026-12-28: `gh-pages` holds one empty page), and the analyses Claude wrote after the evening report
   (`alerts.top_analyses` 0). Where older notes below say "the group" gets something, read: the app.
 - Every message Telegram takes is mirrored (`notify.Telegram._mirror` -> `appfeed.Feed`) to the branch
   `app` of the private state repository; `notify.tag(bot, topic)` says which kind it is: tag a new
@@ -357,6 +359,13 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   nobody knew) the owner hears once after an hour and once when it is back, and an urgent post goes as it
   is, in English (`tascreen/urgent.py`: plain strict rules, 6 a day at most). Every nightly run looks when
   the keys expire (`keys.check`, `--check-keys`, data/keys.json): told 30, 14, 7, 3 and 1 days before.
+- After the system review, the rest (owner, 2026-12-28: "do all the other items"): news sooner (the news-desk
+  skill); the live watch follows ALL the owner's lists; their own price alerts, set on a stock's screen
+  (`tascreen/price_alerts.py`, `_app/alarms.js`, `price_alerts.json` on the state's branch `lists`); the coming
+  reports' days on every stock and a notice before, the results and the company's release after
+  (`tascreen/reports.py`; no free source has the investor calls); a short session no longer restarts the
+  watch; `tascreen/line_study.py` (`--line-study`, live-study.yml): what was sent month by month, the
+  follow-up's nights in counts, the breakout-line rule on the past. Read it before changing a filter.
 - Live alerts hardly ever come (3 from 2026-10-29 to 2026-12-28). Found: `live_max_symbols` (50) takes the
   nearest stocks of all exchanges BEFORE the money-flow, stretched and Nasdaq filters, so few are left.
   `tascreen/live_study.py` (`--live-study`, live-study.yml) replays the saved scans with and without each

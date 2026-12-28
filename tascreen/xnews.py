@@ -40,7 +40,7 @@ MAX_LOOKBACK_S = int(4.5 * 3600)
 SENT_KEPT = 2000             # post ids remembered so a post is never judged or sent twice
 SUMMARY_MAX = 220            # the owner wants it short (2026-09-27): one sentence
 ANALYSIS_MAX = 360           # ...and then a short analysis (owner, same day): 1-2 sentences
-READ_ALERT_AFTER = 3         # failed reads in a row (about 30 minutes) before the group hears of it
+READ_ALERT_AFTER = 6         # failed reads in a row (about 30 minutes) before the group hears of it
 
 
 @dataclass(frozen=True)
@@ -522,8 +522,8 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
              fetch: Callable[[str], tuple[str, bytes] | None] = fetch_image,
              night_hours: tuple[str, str] | None = None, night_min_importance: int = 5,
              night_max_per_round: int = 1,
-             llm_evening_reserve: int = 0, first_lookback_s: int = 900,
-             tell: Callable[[str], None] | None = None) -> dict[str, Any]:
+             llm_evening_reserve: int = 0, first_lookback_s: int = 900, hot_interval_s: int | None = None,
+             hot_daily_max: int = 0, tell: Callable[[str], None] | None = None) -> dict[str, Any]:
     """Read, pick, send, remember. Returns counts only (safe for the public log).
 
     Posts are read every run, but Claude is asked at most every `llm_min_interval_s`
@@ -611,8 +611,17 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
     # owner, 2026-11-03: the cap ran out at 20:09 UTC on 2026-11-02, as the evening's earnings came
     # out; `llm_evening_reserve` calls are kept for after the close
     cap_now = llm_daily_cap - (llm_evening_reserve if before_close(now) else 0)
+    waited = stamp - int(model.get("last", 0))
+    # owner, 2026-12-28: news sooner. A post whose own words look important, or that names a stock
+    # of the owner's, does not wait for the round: it is judged after `hot_interval_s`. The day's
+    # calls stay the same `llm_daily_cap`; at most `hot_daily_max` of them go this way
+    hot = (hot_interval_s is not None and hot_interval_s <= waited < llm_min_interval_s and int(model.get("hot", 0)) < hot_daily_max
+           and any(urgent.hot(str(r.get("text", "")), holdings) for r in pending))
     due = (pending and model["calls"] < cap_now and stamp >= int(model.get("paused_until", 0))
-           and stamp - int(model.get("last", 0)) >= llm_min_interval_s)
+           and (waited >= llm_min_interval_s or hot))
+    if due and hot:
+        model["hot"] = int(model.get("hot", 0)) + 1
+        summary["hot"] = 1
     if due:
         try:
             llm = llm_factory()

@@ -29,7 +29,7 @@ def test_a_move_is_told_at_each_further_step_once():
     assert again[0]["level"] == 8
     down = watchlist.new_moves({"NASDAQ:BBB": 47.9}, closes, {}, 4)
     text = watchlist.move_message(down)
-    assert text.startswith("📌 <b>תנועה חריגה ברשימה שלך</b>") and "BBB ▼ -4.2%" in text
+    assert text.startswith("📌 <b>תנועה חריגה ברשימות שלך</b>") and "BBB ▼ -4.2%" in text
 
 
 def test_the_watchlist_goes_to_the_owners_app(monkeypatch):

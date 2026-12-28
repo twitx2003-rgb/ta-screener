@@ -64,6 +64,14 @@ export function dayName(key) {
   if (key === addDays(today, -1)) return "אתמול";
   return WEEKDAY.format(new Date(key + "T12:00:00Z"));
 }
+// a stock's coming report (reports.json: ticker -> [day, "bmo" | "amc" | ...]): in words when it is
+// at most five days ahead, "" otherwise
+const REPORT_WHEN = {bmo: "לפני הפתיחה", amc: "אחרי הסגירה", dmh: "בזמן המסחר"};
+export const reportOf = (days, t) => { const r = (days || {})[t]; return r && r[0] >= dayKey() ? {day: r[0], when: REPORT_WHEN[r[1]] || "", ahead: Math.round((Date.parse(r[0]) - Date.parse(dayKey())) / 864e5)} : null; };
+export function reportSoon(days, t) {
+  const r = reportOf(days, t);
+  return !r || r.ahead > 5 ? "" : r.ahead === 0 ? "היום" : r.ahead === 1 ? "מחר" : `בעוד ${r.ahead} ימים`;
+}
 export function span(ms) {
   const minutes = Math.max(0, Math.round(ms / 60000)), hours = Math.floor(minutes / 60);
   if (minutes < 60) return minutes === 1 ? "דקה" : `${minutes} דקות`;

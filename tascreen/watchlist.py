@@ -4,8 +4,9 @@ alert, a move of `move_pct` from the last close (and each further `move_pct`) is
 alert, and X news about them is sent too. All of it goes to the owner's PRIVATE chat
 (owner's choice: the group must not learn the holdings).
 
-The list is read from TradingView once a trading day (the live watch starts it) and kept
-in the private state repo (data/watchlist.json); config.yaml holds only its opaque id.
+Since 2026-12-28 (owner) all of the owner's lists count, not only the main one: `stocks_of`, read
+from the private state repo's branch `lists` every pass, so an edit in the app counts at once.
+They are kept in data/watchlist.json, which the news desk reads; config.yaml holds only an id.
 Symbols never reach a public log: counts only.
 """
 from __future__ import annotations
@@ -56,11 +57,28 @@ def tickers(symbols: list[str]) -> list[str]:
     return [s.split(":")[-1] for s in symbols]
 
 
+_US = re.compile(r"^(?:NASDAQ|NYSE|AMEX|CBOE|BATS|ARCA):[A-Z][A-Z0-9]{0,5}(?:\.[A-Z])?$")
+
+
+def stocks_of(lists: list[dict[str, Any]]) -> list[str]:
+    """The US stocks and funds of several lists, each once. Futures, indexes and coins, which a
+    TradingView list may hold, are left out: the bot has no prices for them."""
+    return list(dict.fromkeys(s for one in lists for s in one.get("symbols") or [] if isinstance(s, str) and _US.match(s)))
+
+
+# tickers that are also words or everyday initials of the news: these count only as "$NOW"
+_WORDS = {"ALL", "ANY", "ARE", "BIG", "CAN", "CAR", "CEO", "CFO", "COO", "CPI", "DAY", "DOW", "ETF", "EPS", "FED", "FOR", "FUN",
+          "GDP", "GAP", "HAS", "IPO", "KEY", "LOW", "NEW", "NOW", "ONE", "OPEN", "OUT", "PLAY", "REAL", "RUN", "SEC", "SEE", "TWO",
+          "USA", "WELL"}
+
+
 def mentions(text: str, names: list[str]) -> list[str]:
-    """The tickers a text names: "$NVDA", or NVDA as a word in capitals."""
+    """The tickers a text names: "$NVDA", or NVDA as a word in capitals. One that is a word of its
+    own (one letter, "AI", "ON", "NOW") only with its "$"."""
     found = []
     for t in names:
-        if re.search(rf"(?<![A-Za-z0-9])\$?{re.escape(t)}(?![A-Za-z0-9])", text or ""):
+        sign = r"\$" if len(t) == 1 or t in {"AI", "IT", "ON", "SO", "GO", "UK", "EU", "US", "PM", "AM", "TV"} | _WORDS else r"\$?"
+        if re.search(rf"(?<![A-Za-z0-9]){sign}{re.escape(t)}(?![A-Za-z0-9])", text or ""):
             found.append(t)
     return found
 
@@ -85,7 +103,7 @@ def new_moves(prices: dict[str, float], closes: dict[str, float], sent: dict[str
 
 
 def move_message(moves: list[dict[str, Any]]) -> str:
-    lines = ["📌 <b>תנועה חריגה ברשימה שלך</b>"]
+    lines = ["📌 <b>תנועה חריגה ברשימות שלך</b>"]
     for m in moves:
         arrow = "▲" if m["side"] == "up" else "▼"
         lines.append(f"{html.escape(m['symbol'].split(':')[-1])} {arrow} {m['change']:+.1f}% · "
@@ -93,5 +111,5 @@ def move_message(moves: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-CROSSING_HEAD = "📌 <b>פריצה במניה מהרשימה שלך</b>"
-NEWS_HEAD = "📌 <b>חדשות על מניה מהרשימה שלך</b>"
+CROSSING_HEAD = "📌 <b>פריצה במניה מהרשימות שלך</b>"
+NEWS_HEAD = "📌 <b>חדשות על מניה מהרשימות שלך</b>"

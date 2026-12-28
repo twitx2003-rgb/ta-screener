@@ -131,14 +131,14 @@ class Remote:
             raise ProviderError("the lists' file is not readable") from None
         return data, str(answer.get("sha") or "")
 
-    def write(self, data: dict[str, Any], sha: str) -> None:
+    def write(self, data: dict[str, Any], sha: str, path: str = FILE, message: str = "lists edited in Telegram") -> None:
         if not sha:
             self._new_branch()
-        body = {"message": "lists edited in Telegram", "branch": BRANCH,
+        body = {"message": message, "branch": BRANCH,
                 "content": base64.b64encode(json.dumps(data, ensure_ascii=False, indent=1).encode()).decode()}
         if sha:
             body["sha"] = sha                       # refused (409) if someone else wrote since
-        status, _ = self.request("PUT", f"{API}/contents/{FILE}", self.token, body)
+        status, _ = self.request("PUT", f"{API}/contents/{path}", self.token, body)
         if status in (409, 422):
             raise Moved(f"the lists were not saved (GitHub {status})")
         if status not in (200, 201):

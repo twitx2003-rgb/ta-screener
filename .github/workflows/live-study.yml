@@ -1,5 +1,6 @@
-# Why the live breakout alerts hardly ever come (owner, 2026-12-28): the saved scans replayed with and
-# without each filter (tascreen/live_study.py). Runs when the study changes on main, or by hand. It only
+# Two studies of the past (owner, 2026-12-28). Why the live breakout alerts hardly ever come: the
+# saved scans replayed with and without each filter (tascreen/live_study.py). And whether it earns:
+# what was sent, and the breakout-line rule (tascreen/line_study.py). Runs when the study changes on main, or by hand. It only
 # reads the state (never saves it), so it does not wait for the runs that hold it. The numbers go to the
 # owner's app; the log is public: counts and dates only.
 name: live-study
@@ -9,6 +10,7 @@ on:
     branches: [main]
     paths:
       - "tascreen/live_study.py"
+      - "tascreen/line_study.py"
       - ".github/workflows/live-study.yml"
   workflow_dispatch:
 
@@ -54,4 +56,17 @@ jobs:
           if [ "$code" -ne 0 ]; then
             grep -oE '[A-Z][A-Za-z]*(Error|Exception|Failed)' "$RUNNER_TEMP/study.log" | tail -n 1
           fi
+          # what was sent and the breakout-line rule (tascreen/line_study.py)
+          python -u run.py --line-study > "$RUNNER_TEMP/line.log" 2>&1 || code=$?
+          grep -h '^line-study: ' "$RUNNER_TEMP/line.log" || true
+          if [ "$code" -ne 0 ]; then
+            grep -oE '[A-Z][A-Za-z]*(Error|Exception|Failed)' "$RUNNER_TEMP/line.log" | tail -n 1
+          fi
           exit "$code"
+
+      # whether the sources of the companies' reports answer from a runner (tascreen/reports.py)
+      - name: Do the reports' sources answer
+        if: always()
+        env:
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+        run: python run.py --reports-check 2> /dev/null

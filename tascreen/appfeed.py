@@ -45,7 +45,8 @@ HOME = ZoneInfo("Asia/Jerusalem")
 KEEP_DAYS = 60                     # messages and pictures older than this leave the branch
 TRIES = 6
 # what a message is about: its place in the app, and the switch of its notification
-KINDS = ("live", "evening", "opp", "followup", "lists", "market", "news", "analysis", "system")
+KINDS = ("live", "evening", "opp", "followup", "lists", "market", "news", "analysis", "system",
+         "price", "reports")
 
 
 # ---------------------------------------------------------------- the branch

@@ -189,6 +189,8 @@ def main(out: Path) -> None:
     every, app = stocks(), out / "app"
     files: dict[str, object] = {"app/snapshot.json": snapshot(every), "app/symbols.json": [[t, x["name"]] for t, x in sorted(every.items())],
                                 "app/quotes.json": {t: [x["close"], x["change"]] for t, x in every.items()},
+                                "app/reports.json": {"NVLT": ["2026-12-30", "bmo"], "GLSS": ["2026-12-29", "amc"], "DUNE": ["2027-01-02", ""], "AURX": ["2027-01-11", "amc"]},
+                                "lists/price_alerts.json": {"alerts": [{"id": "p1", "symbol": "NASDAQ:NVLT", "price": 9999.5, "side": "up", "made": "2026-12-28T10:00:00Z"}]},
                                 "main/data/market/latest.json": {"moment": "session", "at": "2026-12-29T16:30:00+00:00", "indexes": {"SPY": 0.9, "QQQ": 1.4, "DIA": 0.3, "IWM": -0.2}},
                                 "lists/lists.json": {"lists": [{"id": "11", "name": "Watchlist", "symbols": ["NASDAQ:NVLT", "NASDAQ:RDGE", "###Software", "NASDAQ:DUNE", "NYSE:MRDN", "NYSE:SLTE"]},
                                                               {"id": "12", "name": "Long term", "symbols": ["NASDAQ:GLSS"]}]}}

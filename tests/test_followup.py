@@ -119,7 +119,8 @@ def test_each_end_is_told_once_and_the_first_night_tells_only_its_own(world):
     bot, pushed = Bot(), []
     push = lambda path, what: pushed.append(path.name)                                   # noqa: E731
     got = followup.run_notice(store, TARGET, bot, NAMES, push)
-    assert got == {"status": "sent", "followed": 3, "exits": 1, "targets": 0} and pushed == ["followup.json"]
+    assert got == {"status": "sent", "followed": 3, "with_exit": 3, "with_target": 0, "ended": 2, "sent_again": 0,
+                   "exits": 1, "targets": 0} and pushed == ["followup.json"]
     assert len(bot.said) == 1 and "TONIGHT" in bot.said[0] and "BEFORE" not in bot.said[0] and "HOLDS" not in bot.said[0]
     assert "-5.1%" in bot.said[0] and "היציאה הייתה 95.00" in bot.said[0]                # from the next open, 99
     assert followup.run_notice(store, TARGET, bot, NAMES) == {"status": "already done"}

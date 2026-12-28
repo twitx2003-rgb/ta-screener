@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .watchlist import mentions
+
 FRESH_S = 3600               # a post waiting longer than this is not sent any more
 KIND_GAP_S = 3 * 3600        # ten accounts tell one event: one story of a kind
 DAILY_MAX = 6
@@ -44,6 +46,17 @@ def kind(text: str) -> str | None:
     if _NOT_YET.search(_THAN_EXPECTED.sub("", text)):
         return None
     return next((name for name, rule in KINDS if rule.search(text)), None)
+
+
+# worth asking Claude at once instead of at the next round: wider than `kind`, as Claude still judges it
+_HOT = re.compile(r"^\W*(?:breaking|just in|alert|exclusive)\b|\b(?:halted|recalls?|resigns?|steps down|ousted|bankruptcy|chapter 11|"
+                  r"guidance|outlook|beats?|misses|tops estimates|acquires?|acquisition|merger|takeover|to buy|fda|tariffs?|sanctions?|"
+                  r"rate (?:cut|hike|decision)|cpi|payrolls|plunges?|soars?|surges?|tumbles?|crash(?:es)?|missiles?|air ?strikes?|ceasefire)\b", re.I)
+
+
+def hot(text: str, holdings: list[str] | tuple = ()) -> bool:
+    """Whether a waiting post should be judged now (xnews.run_once)."""
+    return kind(text) is not None or bool(_HOT.search(text or "")) or bool(holdings and mentions(text, list(holdings)))
 
 
 def choose(rows: list[dict[str, Any]], record: dict[str, Any], stamp: int, day: str) -> tuple[dict | None, dict]:

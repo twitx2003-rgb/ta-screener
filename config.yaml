@@ -168,7 +168,7 @@ alerts:
   followup: true
 
 xnews:
-  # Breaking Wall Street news (owner's request, 2026-09-27): every 10 minutes
+  # Breaking Wall Street news (owner's request, 2026-09-27): every 5 minutes
   # (.github/workflows/xnews.yml) the new posts of these accounts are read, Claude picks only
   # what matters for Wall Street, and the bot sends a short Hebrew summary with a link.
   enabled: true
@@ -186,10 +186,15 @@ xnews:
   weekend_min_importance: 4  # Saturday and Sunday: only the dramatic, and what matters for the week
   daily_read_cap: 2000       # posts read a day, at most (since 2026-12-22 they are free)
   # Claude's share of the subscription (also used by the chart analyses), kept at the
-  # earlier 45 a day: the posts are read every 10 minutes, but judged together every
+  # earlier 45 a day: the posts are read often, but judged together every
   # 30 minutes at most (the 20-hour window 07:00-03:00 Israel time fits 40)
   claude_daily_cap: 60
   claude_every_minutes: 30
+  # owner, 2026-12-28 ("news sooner"): posts are read every 5 minutes, and one that looks important
+  # by its own words, or names a stock on the owner's lists, is judged after 5 minutes instead of
+  # waiting for the round; at most 12 such rounds a day, out of the same 60 calls
+  claude_hot_minutes: 5
+  claude_hot_daily: 12
   # owner, 2026-11-03: 2026-11-02's cap ran out at 20:09 UTC as the evening's earnings came out
   # (Palantir's among them): 15 of the 60 are kept for after the close (16:00 New York)
   claude_evening_reserve: 15
@@ -251,11 +256,10 @@ research:
   timeout_s: 900
 
 watchlist:
-  # The owner's own TradingView watchlist, followed closely (owner, 2026-09-30): priced every
-  # pass of the live watch, any of its stocks' patterns crossing a line, a move of move_pct
-  # from the last close (then each further move_pct), and X news about them; all to the
-  # owner's PRIVATE chat. Only the list's id is here; its symbols stay in the private state
-  # repo (data/watchlist.json), read from TradingView once a trading day.
+  # The stocks on ALL of the owner's lists (owner, 2026-12-28; until then only the main one, `id`),
+  # followed closely (2026-09-30): priced every pass of the live watch, any of their patterns
+  # crossing a line, a move of move_pct from the last close (then each further move_pct), and news
+  # about them; to the owner's app. The symbols stay in the private state repository.
   enabled: true
   id: "170201612"
   move_pct: 4

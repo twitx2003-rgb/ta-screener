@@ -20,6 +20,7 @@ restore)
         cp xnews-state/state.json data/xnews/state.json 2> /dev/null || true
         cp xnews-state/digest.json data/xnews/digest.json 2> /dev/null || true
         cp xnews-state/earnings_week.json data/xnews/earnings_week.json 2> /dev/null || true   # the week's calendar sent   # the morning digest's record
+        cp xnews-state/reports.json data/xnews/reports.json 2> /dev/null || true    # the companies' reports told
         cp xnews-state/errors.log data/xnews/errors.log 2> /dev/null || true     # failed passes' log tails
         echo "xnews state: restored"
     else
@@ -35,6 +36,7 @@ keep)
     cp data/xnews/state.json xnews-state/state.json
     if [ -f data/xnews/digest.json ]; then cp data/xnews/digest.json xnews-state/digest.json; fi
     if [ -f data/xnews/earnings_week.json ]; then cp data/xnews/earnings_week.json xnews-state/earnings_week.json; fi
+    if [ -f data/xnews/reports.json ]; then cp data/xnews/reports.json xnews-state/reports.json; fi
     if [ -f data/xnews/errors.log ]; then cp data/xnews/errors.log xnews-state/errors.log; fi   # failed passes
     cd xnews-state
     git add -A

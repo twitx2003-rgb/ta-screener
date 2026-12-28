@@ -239,6 +239,9 @@ table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
 caption { text-align: start; font-size: .8125rem; color: var(--soft); padding-block-end: .375rem; }
 th, td { padding: .5rem .25rem; text-align: start; border-block-end: 1px solid var(--edge); } th { font-weight: 500; } thead th { font-size: .8125rem; color: var(--soft); }
 .from-line { margin-block-start: .5rem; font-size: .9375rem; color: var(--soft); } .from-line.near { color: var(--line); font-weight: 600; }
+.report-soon { font-weight: 700; color: var(--ink); } p.report-soon { margin-block-start: .5rem; font-size: .9375rem; }
+.report-note { margin-block: 1rem; padding: .75rem 1rem; border-radius: .75rem; background: var(--sunk); }
+.alarms .grow { flex: 1; } .alarms li { min-height: 3.25rem; } #alarm-help { margin-block: .5rem 1rem; }
 .read summary { display: flex; align-items: center; justify-content: center; gap: .375rem; padding-inline: 1rem; border-radius: 999px; background: var(--sunk); color: var(--ink); list-style: none; }
 .read-more { display: flex; align-items: center; justify-content: center; min-height: 2.75rem; margin-block-start: .75rem; border-radius: 999px; background: var(--sunk); color: var(--ink); font-weight: 600; text-decoration: none; }
 .read summary::-webkit-details-marker { display: none; } .read summary:active { opacity: .6; }
