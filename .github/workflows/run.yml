@@ -150,7 +150,8 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python run.py --check-keys 2> /dev/null || echo "check-keys: failed"
+        run: |
+          python run.py --check-keys 2> /dev/null || echo "check-keys: failed"
 
       - name: Tell the owner (Telegram)
         if: always()

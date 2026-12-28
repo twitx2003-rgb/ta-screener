@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from datetime import date
 
 from fakes import FakeClient, FakeOhlcv, FakeScreener, stock_row
@@ -224,3 +225,17 @@ def test_a_refreshed_token_is_pushed_to_the_state_repo(tmp_path, monkeypatch):
     storage = FileTokenStorage(state / "tv_tokens.json")
     asyncio.run(storage.set_tokens(OAuthToken(access_token="a", token_type="Bearer", refresh_token="r")))
     assert "tv_tokens.json" in git("ls-tree", "-r", "--name-only", "main", cwd=origin)
+
+
+def test_every_workflow_is_valid_yaml_with_steps_that_do_something():
+    """2026-12-28: a ": " in a one-line command broke run.yml; GitHub then never starts the nightly."""
+    import yaml
+
+    files = sorted((Path(__file__).parents[1] / ".github" / "workflows").glob("*.yml"))
+    assert len(files) > 5
+    for file in files:
+        jobs = yaml.safe_load(file.read_text(encoding="utf-8"))["jobs"]
+        for job in jobs.values():
+            assert job["steps"], file.name
+            for step in job["steps"]:
+                assert isinstance(step.get("run") or step.get("uses"), str), f"{file.name}: {step.get('name')}"
