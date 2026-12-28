@@ -152,6 +152,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--keep-schedules", action="store_true",
                         help="GitHub Actions (xnews.yml, Sundays): turn the scheduled workflows on again, "
                              "before GitHub turns them off after 60 quiet days")
+    parser.add_argument("--live-study", action="store_true",
+                        help="What blocks the live breakout alerts: the saved scans replayed with and without "
+                             "each filter (tascreen/live_study.py) -> the owner's app, counts to the log")
+    parser.add_argument("--check-keys", action="store_true",
+                        help="GitHub Actions (run.yml): tell the owner before a key the workflows use expires")
     parser.add_argument("--ci-premarket", action="store_true",
                         help="GitHub Actions (premarket.yml): the pre-market report when a slot "
                              "(07:30, 08:30, 09:15 New York) is due; one status line")
@@ -2480,6 +2485,44 @@ def _ensure_run(name: str, workflow: str, since, inputs: dict, *, tries: int, ga
     return 0 if status == 204 else 1
 
 
+def live_study(settings) -> int:
+    """What blocks the live alerts (tascreen/live_study.py): the numbers to the owner, counts here."""
+    from tascreen import live_study as study
+    from tascreen import notify
+    from tascreen.store import Store
+
+    report = study.run(settings, _alert_patterns(settings, Store(settings.data_dir)))
+    study.save(settings.data_dir, report)
+    print("live-study: " + json.dumps(study.public(report)))
+    owner = notify.owner_from_environment()
+    if owner is not None:
+        owner.send(study.message(report), html=True)
+    print("live-study: " + ("sent" if owner is not None else "telegram not configured"))
+    return 0
+
+
+def check_keys(settings) -> int:
+    """GitHub Actions (run.yml), every night: the owner hears in the app before a key expires
+    (tascreen/keys.py). Counts only, no key's name: the log is public."""
+    import os
+
+    from tascreen import keys, notify
+
+    owner = notify.owner_from_environment()
+    if owner is None:
+        print("check-keys: telegram not configured")
+        return 0
+    path = settings.data_dir / "keys.json"
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    record, counts = keys.check(dict(os.environ), record if isinstance(record, dict) else {}, owner.send)
+    path.write_text(json.dumps(record, indent=1), encoding="utf-8")
+    print("check-keys: " + " ".join(f"{k}={v}" for k, v in counts.items()))
+    return 0
+
+
 def keep_schedules() -> int:
     """The scheduled workflows turned on again (tascreen/github.py enable). One status line."""
     from tascreen import github
@@ -2887,7 +2930,7 @@ def xnews_pass(settings) -> int:
 
     from tascreen import xnews
     from tascreen.llm import ClaudeCodeLLM
-    from tascreen.notify import from_environment, tag
+    from tascreen.notify import from_environment, owner_from_environment, tag
 
     cfg = settings.xnews
     if not cfg.enabled:
@@ -2901,6 +2944,7 @@ def xnews_pass(settings) -> int:
         print(f"xnews: status=ended (after {cfg.until})")
         return 0
     source, accounts = _news_source(settings)
+    owner = owner_from_environment()             # when Claude stops reading the news, and when it is back
     summary = xnews.run_once(
         accounts=accounts, source=source,
         llm_factory=lambda: ClaudeCodeLLM(model=cfg.model, effort=cfg.effort, timeout_s=cfg.timeout_s),
@@ -2914,7 +2958,8 @@ def xnews_pass(settings) -> int:
         holdings=_saved_holdings(settings), send_private=_private_sender(),
         night_hours=(cfg.night_start, cfg.night_end), night_min_importance=cfg.night_min_importance,
         night_max_per_round=cfg.night_max_per_round,
-        llm_evening_reserve=cfg.claude_evening_reserve)
+        llm_evening_reserve=cfg.claude_evening_reserve,
+        tell=owner.send if owner is not None else None)
     if summary["judged"] and getattr(bot, "app", None) is not None:
         try:
             summary["app"] = _app_news(settings, bot.app)
@@ -3000,6 +3045,8 @@ def main(argv: list[str] | None = None) -> int:
         (args.ensure_live, lambda: ensure_live(settings)),
         (args.ensure_nightly, lambda: ensure_nightly(settings)),
         (args.keep_schedules, keep_schedules),
+        (args.live_study, lambda: live_study(settings)),
+        (args.check_keys, lambda: check_keys(settings)),
         (args.digest, lambda: digest(settings)),
         (args.digest_now, lambda: digest(settings, force=True)),
         (args.earnings_week, lambda: earnings_week(settings)),

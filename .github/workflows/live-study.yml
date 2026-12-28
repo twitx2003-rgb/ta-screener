@@ -1,0 +1,57 @@
+# Why the live breakout alerts hardly ever come (owner, 2026-12-28): the saved scans replayed with and
+# without each filter (tascreen/live_study.py). Runs when the study changes on main, or by hand. It only
+# reads the state (never saves it), so it does not wait for the runs that hold it. The numbers go to the
+# owner's app; the log is public: counts and dates only.
+name: live-study
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tascreen/live_study.py"
+      - ".github/workflows/live-study.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-study
+  cancel-in-progress: true
+
+jobs:
+  study:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      STATE_REPO: twitx2003-rgb/ta-screener-state
+      STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+      APP_FEED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install
+        run: python -m pip install -q -r requirements.txt
+
+      - name: Restore the private state
+        run: bash .github/state.sh restore
+
+      - name: Replay the saved scans
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          code=0
+          python -u run.py --live-study > "$RUNNER_TEMP/study.log" 2>&1 || code=$?
+          grep -h '^live-study: ' "$RUNNER_TEMP/study.log" || true
+          if [ "$code" -ne 0 ]; then
+            grep -oE '[A-Z][A-Za-z]*(Error|Exception|Failed)' "$RUNNER_TEMP/study.log" | tail -n 1
+          fi
+          exit "$code"

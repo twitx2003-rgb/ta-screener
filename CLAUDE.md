@@ -79,6 +79,7 @@ python tests/app_dev/seed.py DIR && node tests/app_dev/server.js DIR   # the app
 .venv\Scripts\python.exe run.py --outcomes           # breakout ledger from the saved scans (also after every scan)
 .venv\Scripts\python.exe run.py --outcomes --rebuild # rebuild it from the saved scans (+ backfill) made with the current rules
 .venv\Scripts\python.exe run.py --backfill-outcomes [--limit N]  # past breakouts, no look-ahead (~1.5 h, resumable)
+.venv\Scripts\python.exe run.py --live-study         # what blocks the live alerts (runners: live-study.yml)
 .venv\Scripts\python.exe run.py --backfill-needed    # yes/no: rules changed since the backfill (backfill.yml)
 .venv\Scripts\python.exe run.py --analyze NVDA --no-llm    # facts, chart, Pine Script -> logs/analyses/
 .venv\Scripts\python.exe run.py --analyze NVDA --telegram  # + Hebrew text, sent to the bot (normal terminal only)
@@ -351,6 +352,15 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
 - News pictures (owner, 2026-12-28: "bring the picture it goes up with"): the post's own photo, else its link
   card's picture or its video's first frame (`Post.picture`). Each story goes to the app on its own, with its
   picture and its own notification (`xnews.deliver`); the app's notifications of news are on for all of them.
+- After the system review (owner, 2026-12-28: "1-4, without a backup"): no second channel if the app falls
+  (do not build one). When Claude cannot read the news (the usage limit; 14 hours on 2026-12-25 and
+  nobody knew) the owner hears once after an hour and once when it is back, and an urgent post goes as it
+  is, in English (`tascreen/urgent.py`: plain strict rules, 6 a day at most). Every nightly run looks when
+  the keys expire (`keys.check`, `--check-keys`, data/keys.json): told 30, 14, 7, 3 and 1 days before.
+- Live alerts hardly ever come (3 from 2026-10-29 to 2026-12-28). Found: `live_max_symbols` (50) takes the
+  nearest stocks of all exchanges BEFORE the money-flow, stretched and Nasdaq filters, so few are left.
+  `tascreen/live_study.py` (`--live-study`, live-study.yml) replays the saved scans with and without each
+  filter: numbers to the app, counts to the log. The owner chooses by them; nothing is changed yet.
 - TradingView's call limit (found 2026-10-09 in the runners' HTTP log; nights of 10-07 and
   10-08 lost): every MCP answer carries `x-ratelimit-limit: 20` per server (about three behind
   the balancer, so about 60 calls a minute); past it, HTTP 429 with `retry-after: 60`. The SDK

@@ -25,7 +25,7 @@ from typing import Any, Callable
 from .errors import ProviderError
 from .agents import prompt as agent_prompt
 from .analyst.text_rules import banned, style_warnings
-from . import watchlist
+from . import urgent, watchlist
 from .bsky import PHOTO_HOST
 from .llm import UsageLimit
 
@@ -482,6 +482,23 @@ def deliver(picks: list[tuple[Post, dict]], send: Callable[[str], None],
 PENDING_MAX = 300            # posts waiting for Claude, at most (the newest are kept)
 PENDING_MAX_AGE_S = 3 * 3600  # older than this is no longer breaking news: dropped unjudged
 LIMIT_PAUSE_S = 3600         # after the subscription's usage limit, no model call for an hour
+AWAY_TELL_S = 3600           # Claude has not answered for this long: the owner hears of it, once
+
+# owner, 2026-12-28: on 2026-12-25 the limit stopped the news for 14 hours, and nobody was told
+AWAY_TEXT = {
+    "limit": ("⚠️ החדשות: נגמרה מכסת השימוש של Claude\n"
+              "עד שהיא מתחדשת אין סיכומים בעברית. רק ידיעה דחופה באמת תגיע, באנגלית. "
+              "אין מה לעשות, אודיע כשזה חוזר."),
+    "failed": ("⚠️ החדשות: Claude לא עונה כבר שעה\n"
+               "בינתיים אין סיכומים בעברית. רק ידיעה דחופה באמת תגיע, באנגלית. "
+               "אם זה נמשך יותר מיום, כנראה צריך לחדש את מפתח הכניסה של Claude."),
+}
+
+
+def back_text(seconds: int) -> str:
+    hours = max(1, round(seconds / 3600))
+    after = {1: "שעה", 2: "שעתיים"}.get(hours, f"{hours} שעות")
+    return f"✅ החדשות חזרו לעבוד כרגיל\nהסיכומים בעברית חזרו אחרי {after}."
 
 
 def _post_row(post: Post, added: int) -> dict:
@@ -505,7 +522,8 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
              fetch: Callable[[str], tuple[str, bytes] | None] = fetch_image,
              night_hours: tuple[str, str] | None = None, night_min_importance: int = 5,
              night_max_per_round: int = 1,
-             llm_evening_reserve: int = 0, first_lookback_s: int = 900) -> dict[str, Any]:
+             llm_evening_reserve: int = 0, first_lookback_s: int = 900,
+             tell: Callable[[str], None] | None = None) -> dict[str, Any]:
     """Read, pick, send, remember. Returns counts only (safe for the public log).
 
     Posts are read every run, but Claude is asked at most every `llm_min_interval_s`
@@ -513,7 +531,9 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
     analyses); the posts in between wait in the state's "pending" list and are
     judged together. Of the picks, only the best few go out (`ration`). The state is saved
     only after the message went out, so a failed send is retried by the next run and a sent
-    post is never sent again."""
+    post is never sent again. While Claude cannot read (the usage limit, a failure, the day's
+    calls used up) an urgent post goes as it is (tascreen/urgent.py); `tell` (the owner) hears
+    once when Claude has been away for an hour, and once when it is back."""
     state = load_state(state_path)
     stamp = int(now.timestamp())
     day = now.astimezone(timezone.utc).strftime("%Y-%m-%d")
@@ -522,7 +542,8 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
         reads = {"day": day, "posts": 0}
     model = state.get("llm") if isinstance(state.get("llm"), dict) else {}
     if model.get("day") != day:
-        model = {"day": day, "calls": 0, "last": model.get("last", 0), "paused_until": model.get("paused_until", 0)}
+        model = {**{k: v for k, v in model.items() if k.startswith("away_")},
+                 "day": day, "calls": 0, "last": model.get("last", 0), "paused_until": model.get("paused_until", 0)}
     budget = state.get("budget") if isinstance(state.get("budget"), dict) else {}
     summary: dict[str, Any] = {"accounts": len(accounts), "read": 0, "new": 0, "waiting": 0,
                                "judged": 0, "sent": 0, "rejected": 0, "calls": 0,
@@ -569,7 +590,23 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
         read_failures = failing
     else:
         summary["read_status"] = "daily cap"
-    status = "ok"
+    urgent_record = state.get("urgent") if isinstance(state.get("urgent"), dict) else {}
+
+    def away(why: str) -> None:
+        model.setdefault("away_since", stamp)
+        model["away_why"] = why
+
+    def told(text: str) -> bool:
+        if tell is None:
+            return False
+        try:
+            tell(text)
+        except ProviderError as exc:         # the next pass tries again
+            log.warning("the owner was not told: %s", type(exc).__name__)
+            return False
+        return True
+
+    status, back_after = "ok", None
     mine: list[tuple[Post, dict]] = []
     # owner, 2026-11-03: the cap ran out at 20:09 UTC on 2026-11-02, as the evening's earnings came
     # out; `llm_evening_reserve` calls are kept for after the close
@@ -594,15 +631,21 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
             summary.update(counts)
         except UsageLimit:
             model["paused_until"] = stamp + LIMIT_PAUSE_S
+            away("limit")
             picks, status = [], "claude limit"
         except ProviderError as exc:          # Claude failed: the posts wait for the next try
             model["calls"] += 1
             model["last"] = stamp
+            away("failed")
             picks, status = [], "claude failed"
             summary["judge_error"] = type(exc).__name__
         else:
             model["calls"] += 1
             model["last"] = stamp
+            if model.get("away_told"):
+                back_after = stamp - int(model.get("away_since", stamp))
+            for k in ("away_since", "away_why", "away_told"):
+                model.pop(k, None)
             summary["judged"] = len(pending)
             pending = []
             every = picks                    # all for the digest; only the important may be sent
@@ -626,6 +669,7 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
                 model["calls"] += 1
             except UsageLimit:
                 model["paused_until"] = stamp + LIMIT_PAUSE_S
+                away("limit")
             except ProviderError as exc:
                 summary["explain_error"] = type(exc).__name__
         if mine and send_private is not None:
@@ -643,11 +687,30 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
         summary["sent"] = len(picks)
     elif pending and model["calls"] >= cap_now:
         status = "claude daily cap" if model["calls"] >= llm_daily_cap else "claude kept for the evening"
+    if model.get("away_since") or (pending and model["calls"] >= cap_now):
+        row, urgent_record = urgent.choose(pending, urgent_record, stamp, day)
+        if row is not None:                  # like the picks: a failed send raises, the next pass retries
+            post = _row_post(row)
+            raw = {"importance": 5, "headline_he": urgent.TITLE, "summary_he": " ".join(post.text.split())[:600],
+                   "analysis_he": "", "sources": [], "topic": ""}
+            deliver([(post, raw)], send, send_photo)
+            pending = [r for r in pending if r["id"] != row["id"]]      # and Claude is told it went
+            sent_recent.append({"at": stamp, "author": post.author, "summary_he": raw["summary_he"],
+                                "headline_he": "", "topic": ""})
+            day_log = (day_log + [{"at": stamp, "id": post.id, "author": post.author, "url": post.url,
+                                   "time": post.created_at, "picture": post.picture, "sent": True, **raw}])[-DAY_LOG_MAX:]
+            summary["urgent"] = 1
+    if (status in ("claude limit", "claude failed") and not model.get("away_told")
+            and stamp - int(model.get("away_since", stamp)) >= AWAY_TELL_S and told(AWAY_TEXT[model["away_why"]])):
+        model["away_told"] = True
+        summary["claude_away"] = "told"
+    if back_after is not None and told(back_text(back_after)):
+        summary["claude_back"] = "told"
     summary["waiting"] = len(pending)
     summary["claude_today"] = model["calls"]
     save_state(state_path, {"since": since, "seen": seen, "pending": pending, "reads": reads, "llm": model,
                             "budget": budget, "sent_recent": sent_recent[-SENT_RECENT_KEPT:],
-                            "recent": recent, "day_log": day_log,
+                            "recent": recent, "day_log": day_log, "urgent": urgent_record,
                             "read_failures": read_failures, "read_alerted": read_alerted})
     summary["status"] = status
     return summary

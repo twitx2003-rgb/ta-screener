@@ -159,6 +159,94 @@ def test_the_usage_limit_pauses_claude_for_an_hour(tmp_path):
     assert back["sent"] == 1 and len(sent) == 1
 
 
+def _limited():
+    from tascreen.llm import UsageLimit
+
+    def answer(system, user, schema):
+        raise UsageLimit("Claude usage limit reached")
+    return SyntheticLLM(answer)
+
+
+def _at(hour, minute=0, day=5):
+    return datetime(2026, 1, day, hour, minute, tzinfo=timezone.utc)
+
+
+def test_the_owner_hears_once_that_claude_is_away_and_once_that_it_is_back(tmp_path):
+    told = []
+
+    def go(when, llm, *posts):
+        return run(tmp_path, FakeReader(list(posts)), llm, [], now=when, tell=told.append)[0]
+
+    go(_at(20), _limited(), row("1"))
+    assert told == []                                       # a short limit is not worth a message
+    assert go(_at(21, 1), _limited(), row("2"))["claude_away"] == "told" and "נגמרה" in told[0]
+    go(_at(23), _limited(), row("3"))
+    go(_at(4, 0, day=6), _limited(), row("4"))              # a new day's counts keep what is known
+    assert len(told) == 1
+    back = go(_at(9, 0, day=6), picker(), row("5"))
+    assert back["claude_back"] == "told" and "13 שעות" in told[1]
+    go(_at(10, 0, day=6), _limited(), row("6"))
+    assert len(told) == 2
+
+
+def test_a_note_the_app_did_not_take_is_tried_again(tmp_path):
+    def refuse(text):
+        raise ProviderError("the app did not take it")
+
+    run(tmp_path, FakeReader([row("1")]), _limited(), [], now=_at(15), tell=refuse)
+    out, _ = run(tmp_path, FakeReader([row("2")]), _limited(), [], now=_at(16, 1), tell=refuse)
+    assert "claude_away" not in out
+    told = []
+    run(tmp_path, FakeReader([row("3")]), _limited(), [], now=_at(17, 2), tell=told.append)
+    assert len(told) == 1
+
+
+def test_urgent_news_goes_without_claude_and_only_once(tmp_path):
+    sent, fed = [], "Fed cuts interest rates by a quarter point"
+    out, _ = run(tmp_path, FakeReader([row("1"), row("2", text=fed), row("3", text="Federal Reserve lowers rates, <b>first</b> since spring")]),
+                 _limited(), sent, now=_at(15))
+    assert out["urgent"] == 1 and out["waiting"] == 2 and len(sent) == 1
+    assert "🔴" in sent[0] and "<b>first</b>" not in sent[0]
+    again, _ = run(tmp_path, FakeReader([]), _limited(), sent, now=_at(15, 10))
+    assert "urgent" not in again and len(sent) == 1         # the same event from another account
+    llm = picker()
+    run(tmp_path, FakeReader([]), llm, sent, now=_at(16, 5))
+    if fed in sent[0]:                                      # Claude is told what went, and does not judge it again
+        assert fed in llm.calls[-1]
+    assert xnews.load_state(tmp_path / "state.json")["day_log"][0]["sent"] is True
+
+
+def test_urgent_news_when_the_days_calls_are_used_up_but_not_while_claude_reads(tmp_path):
+    sent = []
+    run(tmp_path, FakeReader([row("1")]), picker(), sent, now=_at(15))
+    waiting, _ = run(tmp_path, FakeReader([row("2", text="Stocks plunge as trading opens")]), picker(), sent,
+                     now=_at(15, 10), llm_min_interval_s=1800)
+    assert "urgent" not in waiting and sent == []           # Claude reads it in 20 minutes
+    capped, _ = run(tmp_path, FakeReader([]), picker(), sent, now=_at(15, 40), llm_daily_cap=1)
+    assert capped["urgent"] == 1 and len(sent) == 1
+
+
+@pytest.mark.parametrize("text, kind", [
+    ("BREAKING: Fed holds interest rates steady", "fed"),
+    ("US inflation rose 3.1% in May, more than expected", "data"),
+    ("Company A agrees to buy Company B for $24.5 billion in cash", "deal"),
+    ("Company A files for Chapter 11", "bankruptcy"),
+    ("Trading halted on all US exchanges", "halt"),
+    ("White House announces new tariffs on imported cars", "tariffs"),
+    ("Company A to buy Company B for $2 billion", None),
+    ("Company A to buy back $20 billion of its shares", None),
+    ("Fed may cut rates in June", None),
+    ("Why the Fed cuts rates before elections", None),
+    ("Stocks could plunge if the talks fail", None),
+    ("Will the Fed cut rates?", None),
+    ("Company A raises guidance", None),
+])
+def test_what_is_urgent_by_the_posts_own_words(text, kind):
+    from tascreen import urgent
+
+    assert urgent.kind(text) == kind
+
+
 def test_account_names_are_checked():
     assert XNewsSettings(accounts=["@Reuters.com", "name.bsky.social", "reuters.com"]).accounts == ("reuters.com", "name.bsky.social")
     for bad in (["not an account"], "reuters.com", ["NewsDesk"]):

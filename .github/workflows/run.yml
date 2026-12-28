@@ -141,6 +141,17 @@ jobs:
           if [ -z "$GH_DISPATCH_TOKEN" ]; then echo "webhook: no GH_DISPATCH_TOKEN secret yet, the bot stays silent"; exit 0; fi
           python run.py --telegram-webhook "https://ta-screener.vercel.app/api/telegram/" 2> /dev/null || echo "webhook: not set"
 
+      # owner, 2026-12-28: a key made for a limited time dies silently, and the bot with it
+      - name: Do the keys still have time
+        if: always()
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python run.py --check-keys 2> /dev/null || echo "check-keys: failed"
+
       - name: Tell the owner (Telegram)
         if: always()
         env:

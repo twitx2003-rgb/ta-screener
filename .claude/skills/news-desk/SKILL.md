@@ -51,6 +51,9 @@ Talk to the owner in simple Hebrew. Code, comments and commits stay in English.
   reports come out (2026-11-03), judged together every 30 minutes (`claude_daily_cap`,
   `claude_evening_reserve`, `claude_every_minutes`). Do not raise these without asking.
 - **No end date** (2026-12-22; `xnews.until` takes one, and then one notice goes out).
+- **When Claude cannot read** (the usage limit, a failure, the day's calls used up; owner, 2026-12-28): an
+  urgent post goes as it is, in English, by plain rules (`tascreen/urgent.py`: one a pass, one of a kind in
+  3 hours, 6 a day); the owner hears once after an hour without Claude, and once when it is back.
 - **When the source fails:** three failed passes in a row, counted across runs, and the group
   hears it once; the next alert only after a read worked again.
 
