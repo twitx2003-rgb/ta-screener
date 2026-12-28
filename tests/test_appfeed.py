@@ -163,6 +163,25 @@ def test_the_private_chat_is_marked_private():
     assert seen.items == [("lists", "x", 0, True, True)]
 
 
+def test_nothing_goes_to_telegram_by_itself(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setenv("TELEGRAM_OWNER_GROUP_ID", "-5")
+    monkeypatch.setattr(notify.Telegram, "_request", lambda *a: pytest.fail("Telegram was called"))
+    _, seen, _ = _bot()
+    monkeypatch.setattr(appfeed, "from_environment", lambda: seen)
+    notify.tag(notify.from_environment(), "news").send_photo_url("https://cdn.bsky.app/p", "n")
+    notify.tag(notify.owner_from_environment(), "lists").send("x")
+    assert seen.items == [("news", "n", 1, False, True), ("lists", "x", 0, True, True)]
+    # and every workflow that sends has the app's feed
+    from pathlib import Path
+
+    for path in (Path(__file__).parents[1] / ".github" / "workflows").glob("*.yml"):
+        text = path.read_text(encoding="utf-8")
+        if any(f"--{x}" in text for x in ("ci-alert", "ci-notify", "xnews", "ci-live")):
+            assert 'APP_FEED: "1"' in text and "STATE_REPO_TOKEN" in text, path.name
+
+
 def test_an_answer_to_the_app_goes_to_no_chat(monkeypatch):
     monkeypatch.setenv("TELEGRAM_OWNER_GROUP_ID", "-5")
     bot, seen, sent = _bot()
@@ -207,12 +226,12 @@ def test_the_news_desks_picks_fill_the_days_once(github):
     row = {"id": "1", "author": "a", "url": "https://bsky.app/a?x=1&y=2", "importance": 3, "summary_he": "one", "analysis_he": "", "headline_he": "h"}
     told = {**row, "url": "https://bsky.app/b", "importance": 4}
     f.add("news", xnews.item(xnews.Post("2", "b", "", told["url"], ""), told), is_html=True)
-    state = {"day_log": [{**told, "at": at - 5}, {**row, "at": at - 3600}, {**row, "at": at - 40 * 3600, "url": "https://bsky.app/c"},
+    state = {"day_log": [{**told, "at": at - 5}, {**row, "at": at - 3600, "picture": "https://cdn.bsky.app/p"}, {**row, "at": at - 40 * 3600, "url": "https://bsky.app/c"},
                          {**row, "at": at, "importance": 2, "url": "https://bsky.app/d"}, {**row, "at": at - 99 * 3600, "url": "https://bsky.app/e"}, "x"]}
     stories = xnews.for_app(state, at - 96 * 3600)
     assert len(stories) == 3 and f.fill(stories) == 2 and f.fill(stories) == 0 and f.fill([]) == 0
     today, before = (json.loads(github.files()[f"feed/2026-12-{d}.json"]) for d in ("29", "27"))
-    assert [x["level"] for x in today] == [1, 2] and today[0]["silent"] and len(before) == 1        # by their time
+    assert [x["level"] for x in today] == [1, 2] and today[0]["silent"] and today[0]["images"] == ["https://cdn.bsky.app/p"] and len(before) == 1        # by their time
 
 
 def test_logos(github):

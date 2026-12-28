@@ -187,17 +187,17 @@ def test_after_three_months_the_owner_is_told_once_and_nothing_is_read(tmp_path)
         XNewsSettings(until="three months")
 
 
-def test_two_stories_in_a_round_go_in_one_message(tmp_path):
-    # owner, 2026-10-01: one message a round, a photo's place taken by its link
+def test_each_story_of_a_round_goes_with_its_own_picture(tmp_path):
+    # owner, 2026-12-28: a story comes with the picture its post went up with
     page = [photo_row("91"), row("92")]
     llm = picker({"post_id": "91", "importance": 5, "summary_he": "חדשה עם גרף"},
                  {"post_id": "92", "importance": 4, "summary_he": "חדשה בלי תמונה"})
     sent, photos = [], []
-    summary, _ = run(tmp_path, FakeReader(page), llm, sent, send_photo=lambda u, c: photos.append((u, c)))
-    assert summary["sent"] == 2 and summary["photos"] == 0 and photos == []
+    summary, state = run(tmp_path, FakeReader(page), llm, sent, send_photo=lambda u, c: photos.append((u, c)))
+    assert summary["sent"] == 2 and summary["photos"] == 1
     # no account name; the headline in bold, each line opened with a right-to-left mark
-    assert sent == ['\u200f🔴 <b>חדשה עם גרף</b> <a href="https://x.com/NewsDesk/status/91">↗</a>\n\n'
-                    '\u200f🟠 <b>חדשה בלי תמונה</b> <a href="https://x.com/NewsDesk/status/92">↗</a>']
+    assert photos == [(PHOTO, '\u200f🔴 <b>חדשה עם גרף</b> <a href="https://x.com/NewsDesk/status/91">↗</a>')]
+    assert sent == ['\u200f🟠 <b>חדשה בלי תמונה</b> <a href="https://x.com/NewsDesk/status/92">↗</a>']
 
 
 def test_a_lone_story_with_a_photo_goes_as_the_photo(tmp_path):
@@ -242,10 +242,10 @@ def test_a_chart_gets_one_line_saying_what_it_shows(tmp_path):
     llm = SyntheticLLM(answer)
     sent = []
     page = [photo_row("101"), photo_row("102")]
-    summary, _ = run(tmp_path, FakeReader(page), llm, sent, send_photo=lambda u, c: None,
+    summary, _ = run(tmp_path, FakeReader(page), llm, [], send_photo=lambda u, c: sent.append(c),
                      fetch=lambda url: ("image/jpeg", b"synthetic"))
     assert summary["explained"] == 1 and llm.images == [2] and summary["claude_today"] == 2
-    first, second = sent[0].split("\n\n")                               # one message for the round
+    first, second = sent
     assert first.endswith("\n\u200f📊 גרף של תשואת האג&quot;ח ל-10 שנים בשנה האחרונה")
     assert "📊" not in second                                           # not a chart: no line
 
@@ -274,7 +274,7 @@ def test_a_short_analysis_goes_under_the_news_unless_it_gives_advice(tmp_path):
                   "analysis_he": "כדאי למכור את המניה"})
     sent = []
     run(tmp_path, FakeReader([row("121"), row("122")]), llm, sent)
-    first, second = sent[0].split("\n\n")
+    first, second = sent
     assert first.endswith("↗</a>\n\u200f💡 העלאת תחזית מצביעה על ביקוש חזק; מניות הענף רגישות לזה")
     assert "💡" not in second and "למכור" not in second
 
@@ -286,11 +286,11 @@ def test_on_the_weekend_only_the_dramatic_goes_out(tmp_path):
     saturday = datetime(2026, 1, 10, 15, 0, tzinfo=timezone.utc)
     sent = []
     run(tmp_path, FakeReader(page), llm, sent, now=saturday, min_importance=3)
-    assert "חשוב לשבוע הבא" in sent[0] and "עדכון רגיל" not in sent[0]
+    assert len(sent) == 1 and "חשוב לשבוע הבא" in sent[0]
     assert llm.calls[-1].startswith("It is the weekend")
     sent = []
     run(tmp_path / "weekday", FakeReader(page), llm, sent, min_importance=3)        # a Monday
-    assert "עדכון רגיל" in sent[0] and not llm.calls[-1].startswith("It is the weekend")
+    assert "עדכון רגיל" in sent[1] and not llm.calls[-1].startswith("It is the weekend")
 
 
 def test_after_a_night_only_the_last_hour_is_read(tmp_path):
@@ -524,34 +524,31 @@ def test_a_lone_story_without_a_photo_goes_as_text():
     assert len(sent) == 1 and "status/201" in sent[0]
 
 
-def test_the_rounds_photos_go_as_one_album_with_the_whole_text_on_the_first():
-    albums = []
-    picks = [(photo_row("202"), _pick("ראשונה")), (row("203"), _pick("שנייה")), (photo_row("204"), _pick("שלישית"))]
-    assert xnews.deliver(picks, lambda t: pytest.fail("no text"), lambda u, c: None, send_album=albums.append) == 2
-    (album,) = albums
-    assert [photo for photo, _ in album] == [PHOTO, PHOTO] and album[1][1] == ""
-    assert all(word in album[0][1] for word in ("ראשונה", "שנייה", "שלישית"))
+def test_a_link_cards_picture_goes_too_and_costs_no_second_look():
+    import dataclasses
+
+    photos, card = [], dataclasses.replace(row("202"), thumb=PHOTO)
+    assert xnews.deliver([(card, _pick()), (photo_row("203"), _pick("א" * 1500))], pytest.fail, lambda u, c: photos.append((u, c))) == 2
+    assert [u for u, _ in photos] == [PHOTO, PHOTO] and len(photos[1][1]) > 1500          # a long text keeps its picture
+    assert xnews.explain_images([(card, _pick())], None, lambda url: pytest.fail("a stock photo is not explained")) == 0
+    assert xnews._row_post(xnews._post_row(card, 5)) == card
 
 
-def test_a_text_too_long_for_one_caption_needs_a_photo_for_every_story():
-    long = "א" * 700
-    both, sent = [], []
-    xnews.deliver([(photo_row("205"), _pick(long)), (photo_row("206"), _pick(long))], sent.append, lambda u, c: None,
-                  send_album=both.append)
-    assert sent == [] and all(len(text) > 700 for _, text in both[0])                   # each its own caption
-    xnews.deliver([(photo_row("207"), _pick(long)), (row("208"), _pick(long))], sent.append, lambda u, c: None,
-                  send_album=lambda shots: pytest.fail("a story would go without its text"))
-    assert len(sent) == 1 and "status/207" in sent[0] and "status/208" in sent[0]
-
-
-def test_an_album_telegram_refuses_goes_as_text():
-    def refused(shots):
-        raise ProviderError("Telegram sendMediaGroup: failed to get HTTP URL content")
-
+def test_only_a_failure_on_the_first_story_sends_the_round_again():
     sent = []
-    assert xnews.deliver([(photo_row("209"), _pick()), (row("210"), _pick())], sent.append, lambda u, c: None,
-                         send_album=refused) == 0
-    assert len(sent) == 1 and "status/210" in sent[0]
+
+    def second_fails(text):
+        if sent:
+            raise ProviderError("the app did not take the message")
+        sent.append(text)
+
+    def fails(text):
+        raise ProviderError("the app did not take the message")
+
+    picks = [(row("209"), _pick()), (row("210"), _pick())]
+    assert xnews.deliver(picks, second_fails, None) == 0 and len(sent) == 1
+    with pytest.raises(ProviderError):
+        xnews.deliver(picks, fails, None)
 
 
 def test_the_command_reads_judges_and_sends_with_the_real_settings(tmp_path, monkeypatch, capsys):
@@ -569,9 +566,6 @@ def test_the_command_reads_judges_and_sends_with_the_real_settings(tmp_path, mon
 
         def send_photo_url(self, url, caption, html=False):
             self.sent.append((url, caption))
-
-        def send_album(self, photos):
-            self.sent.append(photos)
 
     settings = dataclasses.replace(cli.load_settings(), root=tmp_path)
     reader = FakeReader([photo_row("501")])

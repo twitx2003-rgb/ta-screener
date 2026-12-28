@@ -915,7 +915,7 @@ def _import_lists(settings, store) -> dict:
 
 
 def _tell_switched() -> None:
-    """One message when the bot moves to its own prices, to the owner's own group only."""
+    """One message when the bot moves to its own prices, to the owner only."""
     import os
 
     from tascreen import notify
@@ -1174,8 +1174,9 @@ def ci_list(settings) -> int:
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
         text = str((event.get("inputs") or {}).get("text") or "")
-        bot = notify.tag(notify.PrivateChat(token, chat, app=app) if chat else notify.AppOnly(token, app), "lists",
-                         push=False)          # the owner has just asked for it
+        # an answer to a message in the owner's group goes there; the app's own edits stay in the app
+        bot = notify.tag(notify.PrivateChat(token, chat, app=app) if chat and not text.startswith("{")
+                         else notify.AppOnly(token, app), "lists", push=False)          # the owner has just asked for it
         prices, _ = remote.read("main", "data/prices.json")
         if settings.prices.source == "tradingview" or (
                 settings.prices.source == "auto" and (prices or {}).get("active") != "market"):
@@ -1604,11 +1605,14 @@ def _saved_holdings(settings) -> list[str]:
 
 
 def _private_sender():
-    """Sends HTML to the owner's private chat, or None without a bot."""
+    """Sends HTML (and pictures, by address) to the owner alone, or None without a bot."""
     from tascreen import notify
 
     owner = notify.tag(notify.owner_from_environment(), "lists")
-    return (lambda text: owner.send(text, html=True)) if owner is not None else None
+    if owner is None:
+        return None
+    return lambda text, pictures=(): (owner.send_album([(p, "" if n else text) for n, p in enumerate(pictures)])
+                                      if pictures else owner.send(text, html=True))
 
 
 def _saved_moves(settings, day) -> dict:
@@ -2633,7 +2637,7 @@ def telegram_webhook(settings, url: str) -> int:
 
 
 def ci_alert(what: str) -> int:
-    """A failure note to the owner's own group (owner, 2026-12-09: "when a bot fails, I get a message").
+    """A failure note to the owner's app (owner, 2026-12-09: "when a bot fails, I get a message").
     Never raises: a broken alert must not hide the run's own exit code."""
     import os
 
@@ -2902,7 +2906,6 @@ def xnews_pass(settings) -> int:
         llm_factory=lambda: ClaudeCodeLLM(model=cfg.model, effort=cfg.effort, timeout_s=cfg.timeout_s),
         send=lambda text: bot.send(text, html=True),
         send_photo=lambda url, caption: bot.send_photo_url(url, caption, html=True),
-        send_album=bot.send_album,
         state_path=state_path, now=now,
         min_importance=cfg.min_importance, daily_read_cap=cfg.daily_read_cap,
         weekend_min_importance=cfg.weekend_min_importance,

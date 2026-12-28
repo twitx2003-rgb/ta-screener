@@ -307,6 +307,10 @@ class AppOnly(Telegram):
         raise ProviderError("the app did not take the message")
 
 
+class OwnersApp(AppOnly):
+    PRIVATE = True
+
+
 def tag(bot: Any, topic: str, *, push: bool = True) -> Any:
     """`bot`, its next messages marked for the app as `topic` (appfeed.KINDS)."""
     if isinstance(bot, Telegram):
@@ -327,14 +331,12 @@ def answering(bot: Any, reply_to: str) -> Any:
 
 
 def owner_from_environment() -> Telegram | None:
-    """The bot to the owner's own group (TELEGRAM_OWNER_GROUP_ID; 2026-12-22: only the owner and the
-    bot, where their lists are kept, tascreen/market/lists.py), else to their private chat: the lists,
-    the watchlist's alerts and the notes on a broken run. The app gets them too."""
+    """What is the owner's alone: the lists, the watchlist's alerts, the notes on a broken run. To the
+    app, and to no chat (owner, 2026-12-28: "alerts from the app, and nothing from Telegram"; until
+    then their own group with the bot got them too). On Telegram the bot only answers what is
+    written to it (`answering`, tascreen/web/vercel/telegram.js)."""
     bot = from_environment()
-    chat = (os.environ.get("TELEGRAM_OWNER_GROUP_ID") or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
-    if bot is None or not chat or not isinstance(bot, Telegram):
-        return bot                     # nothing set up (or a test's bot): the same chat
-    return PrivateChat(bot.token, chat, app=bot.app)
+    return OwnersApp(bot.token, bot.app) if isinstance(bot, AppOnly) else bot
 
 
 def from_environment() -> Telegram | None:

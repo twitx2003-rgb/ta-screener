@@ -18,7 +18,7 @@ const KINDS = ["live", "evening", "opp", "followup", "lists", "market", "news", 
 const DEFAULTS = {
   generation: 1,
   kinds: {live: true, evening: true, opp: true, followup: true, lists: true, market: true, analysis: true, system: true},
-  news: "important",                                   // "all" | "important" (the red ones) | "off"
+  news: "all",                                         // "all" | "important" (the red ones) | "off"
   quiet: {on: false, from: "23:30", to: "07:30"},      // Israel time; off: the evening report comes at midnight
 };
 const DAY = /^\d{4}-\d\d-\d\d$/;
@@ -46,7 +46,11 @@ function keys(env) {
 }
 
 function merged(saved) {
-  const s = saved || {};
+  const s = {...saved};
+  if (s.v !== 2) {                                      // owner, 2026-12-28: "news alerts from the app": the first
+    s.v = 2;                                           // default ("important") may be kept with another choice
+    if (s.news === "important") s.news = "all";
+  }
   return {...DEFAULTS, ...s, kinds: {...DEFAULTS.kinds, ...s.kinds}, quiet: {...DEFAULTS.quiet, ...s.quiet}};
 }
 

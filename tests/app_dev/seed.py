@@ -174,7 +174,7 @@ def messages(every: dict[str, dict]) -> list[tuple[datetime, str, str, list[str]
         (at(1, 21, 5), "news", news("🟠", "חברת הרכבות Ridgeway העלתה תחזית", "החברה צופה עלייה של 9% בהכנסות השנה.", "זו העלאה שנייה ברבעון, אחרי שנתיים בלי אף אחת."), [], False),
         (at(0, 9, 20), "news", news("🔵", "בורסות אסיה ננעלו בעליות קלות", "המדד המוביל עלה 0.4%.", "שבוע המסחר מקוצר, והמחזורים נמוכים."), [], False),
         (at(0, 13, 32), "market", "🌅 <b>לפני הפתיחה</b> (07:30 שעון ניו יורק) · מחירי טרום מסחר, לא סופיים\n🧭 <b>למה:</b> מניות השבבים מובילות אחרי דוח חזק של Novalight.\n\n🟢 <b>עולות</b>\n• NVLT +6.8%\n• AURX +2.9%\n\n🔴 <b>יורדות</b>\n• BRKN \u22122.1%", [], False),
-        (at(0, 15, 31), "news", news("🔴", "האינפלציה בארה״ב ירדה ל-2.1%", "מדד המחירים עלה בנובמבר פחות מהצפוי.", "זו הקריאה הנמוכה מזה שלוש שנים. השוק מתמחר עכשיו הורדת ריבית כבר בינואר."), [], False),
+        (at(0, 15, 31), "news", news("🔴", "האינפלציה בארה״ב ירדה ל-2.1%", "מדד המחירים עלה בנובמבר פחות מהצפוי.", "זו הקריאה הנמוכה מזה שלוש שנים. השוק מתמחר עכשיו הורדת ריבית כבר בינואר."), ["https://cdn.bsky.app/a"], False),
         (at(0, 16, 5), "news", news("🟠", "Novalight הכפילה את ההזמנות לשבבי זיכרון", "ההנהלה מסרה שהקיבולת ל-2027 כבר נמכרה.", "המתחרה Aurora Chips מדווחת בעוד שבועיים, וזה הרמז הראשון על הביקוש.") + "\n\n" + news("🔵", "Fjord Shipping הזמינה ארבע אוניות", "ההשקעה תתפרס על שלוש שנים.", "האוניות ייכנסו לשירות ב-2029."), [], False),
         (at(0, 17, 6), "live", crossing("NVLT", "10:06", 1.3), ["cup"], False),
         (at(0, 18, 21), "live", crossing("QRTZ", "11:21", 0.6), ["triangle"], False),
@@ -201,6 +201,9 @@ def main(out: Path) -> None:
     for at, kind, text, names, private in sorted(messages(every), key=lambda m: m[0]):
         day, paths = f"{at:%Y-%m-%d}", []
         for n in names:
+            if n.startswith("https://"):
+                paths.append(n)
+                continue
             path = f"img/{day}/{hashlib.sha256(shots[n]).hexdigest()[:16]}.png"
             (app / path).parent.mkdir(parents=True, exist_ok=True)
             (app / path).write_bytes(shots[n])

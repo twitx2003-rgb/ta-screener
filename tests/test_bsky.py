@@ -53,10 +53,10 @@ class Feeds:
 def test_a_post_with_a_link_card_a_picture_a_repost_and_a_reply():
     card = {"$type": "app.bsky.embed.external#view",
             "external": {"uri": "https://news.example.com/a", "title": "Company A lifts its forecast",
-                         "description": "Shares jump"}}
+                         "description": "Shares jump", "thumb": "https://cdn.bsky.app/img/feed_thumbnail/plain/x/z@jpeg"}}
     post = bsky.to_post(item("3la", text="Breaking: guidance up", embed=card))
     assert post.id == "bsky:newsdesk.example.com/3la" and post.author == "newsdesk.example.com"
-    assert post.url == "https://news.example.com/a" and not post.photo
+    assert post.url == "https://news.example.com/a" and not post.photo and post.picture.endswith("z@jpeg")
     assert post.text == "Breaking: guidance up\nCompany A lifts its forecast\nShares jump"
     images = {"$type": "app.bsky.embed.images#view",
               "images": [{"fullsize": "https://cdn.bsky.app/img/feed_fullsize/plain/x/y@jpeg"}]}
@@ -64,7 +64,10 @@ def test_a_post_with_a_link_card_a_picture_a_repost_and_a_reply():
     assert pictured.photo.startswith("https://cdn.bsky.app/")
     assert pictured.url == "https://bsky.app/profile/newsdesk.example.com/post/3lb"
     quoted = bsky.to_post(item("3lc", embed={"$type": "app.bsky.embed.recordWithMedia#view", "media": images}))
-    assert quoted.photo == pictured.photo
+    assert quoted.photo == pictured.photo == pictured.picture
+    video = {"$type": "app.bsky.embed.video#view", "thumbnail": "https://video.bsky.app/watch/x/y/thumbnail.jpg"}
+    assert bsky.to_post(item("3lh", embed=video)).picture == video["thumbnail"]
+    assert bsky.to_post(item("3li", embed={"external": {"uri": "https://a.b", "title": "t", "thumb": "https://evil.example.com/x"}})).picture == ""
     elsewhere = {"images": [{"fullsize": "https://evil.example.com/x.jpg"}]}
     assert bsky.to_post(item("3ld", embed=elsewhere)).photo == ""         # only Bluesky's own pictures
     assert bsky.to_post(item("3le", repost=True)) is None

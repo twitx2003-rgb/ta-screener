@@ -154,7 +154,7 @@ def test_the_reports_go_to_the_app_and_an_answer_where_it_was_asked(tmp_path, mo
     monkeypatch.setenv("TELEGRAM_OWNER_GROUP_ID", " -77\n")
     monkeypatch.setenv("TELEGRAM_GROUP_ID", "-555")                  # the secret may still be there: never used
     bot = notify.from_environment()
-    assert isinstance(bot, notify.AppOnly) and notify.owner_from_environment().chat_id == "-77"
+    assert isinstance(bot, notify.AppOnly) and notify.owner_from_environment().chat_id == "app"
     answered = []
     monkeypatch.setattr(request, "handle_request", lambda text, **kw: answered.append(kw["bot"].chat_id) or "sent")
     settings = Settings(root=tmp_path)

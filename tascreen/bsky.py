@@ -9,8 +9,9 @@ limit, filter=posts_no_replies) answers {"feed": [{"post": {...}, "reason"?: rep
 `record.text`, `record.createdAt` (set by the client), `indexedAt` (the server's time),
 and an optional `embed`: images ("app.bsky.embed.images#view", each with `fullsize` on
 cdn.bsky.app), a link card ("app.bsky.embed.external#view": `external.uri`, `title`,
-`description`), or media with a quoted post ("...recordWithMedia#view": `media` holds one
-of the two). Checked live on 2026-12-22: Reuters, Bloomberg, CNBC, the WSJ, the FT, AP and
+`description`, `thumb` on cdn.bsky.app), a video ("app.bsky.embed.video#view": `thumbnail` on
+video.bsky.app), or media with a quoted post ("...recordWithMedia#view": `media` holds one
+of the others). Checked live on 2026-12-22: Reuters, Bloomberg, CNBC, the WSJ, the FT, AP and
 MarketWatch post there dozens of times a day, all of them verified accounts.
 
 One account that fails is skipped; only when every account fails does the pass of the news
@@ -33,6 +34,7 @@ log = logging.getLogger(__name__)
 
 API = "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed"
 PHOTO_HOST = "https://cdn.bsky.app/"
+THUMB_HOSTS = (PHOTO_HOST, "https://video.bsky.app/", "https://video.cdn.bsky.app/")      # the app shows these (export.py)
 HANDLE = re.compile(r"^@?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61})$")
 PAGE = 100                    # the API's most per call
 MAX_PAGES = 3                 # an account that posted more than 300 times since the last pass: the newest 300
@@ -75,6 +77,17 @@ def _card(embed: dict) -> dict:
     return card if isinstance(card, dict) else {}
 
 
+def _thumb(embed: dict) -> str:
+    """The picture a post shows without having attached one (owner, 2026-12-28: "bring the picture
+    it goes up with"): its link card's, or its video's first frame; "" if none."""
+    if not isinstance(embed, dict):
+        return ""
+    if isinstance(embed.get("media"), dict):
+        return _thumb(embed["media"])
+    url = str(_card(embed).get("thumb") or embed.get("thumbnail") or "")
+    return url if url.startswith(THUMB_HOSTS) else ""
+
+
 def to_post(item: dict):
     """A feed item as the news desk's Post; None for a repost, a reply or an empty post."""
     from .xnews import Post
@@ -102,7 +115,7 @@ def to_post(item: dict):
     url = link if link.startswith("https://") else f"https://bsky.app/profile/{handle}/post/{rkey}"
     return Post(id=f"bsky:{handle}/{rkey}", author=handle, text=text, url=url,
                 created_at=str(post.get("indexedAt") or record.get("createdAt") or ""),
-                photo=_photo(post.get("embed")))
+                photo=_photo(post.get("embed")), thumb=_thumb(post.get("embed")))
 
 
 class BlueskySource:

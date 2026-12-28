@@ -114,7 +114,7 @@ const phone = (host, n = 1) => { const e = crypto.createECDH("prime256v1"); e.ge
   gone = a.endpoint; await tell({payload: given.payload, at: given.at, sign: given.sign});
   out.left = JSON.parse(files["app:devices.json"]).map((d) => d.endpoint);
   out.pushes = pushes.map((p) => [new URL(p.url).hostname, p.auth.startsWith("vapid t="), p.size > 100]);
-  const s = app.merged({news: "important", quiet: {on: true, from: "23:30", to: "07:30"}, kinds: {opp: false}}), at = (h) => Date.UTC(2026, 11, 29, h - 2, 0);
+  const s = app.merged({v: 2, news: "important", quiet: {on: true, from: "23:30", to: "07:30"}, kinds: {opp: false}}), at = (h) => Date.UTC(2026, 11, 29, h - 2, 0);
   out.wanted = [[{kind: "live"}, 18], [{kind: "opp"}, 18], [{kind: "news", level: 2}, 18], [{kind: "news", level: 3}, 18], [{kind: "live"}, 2], [{kind: "analysis"}, 2], [{kind: "news", level: 3}, 24]].map(([m, h]) => app.wanted(s, m, at(h)));
   const other = good; await ask("POST", "logout-all"); out.ended = [(await ask("GET", "settings"))[0], files["app:devices.json"]];
   console.log("RESULT " + JSON.stringify(out));

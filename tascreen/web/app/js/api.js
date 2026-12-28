@@ -69,7 +69,7 @@ export function learn(op, change) {                  // what the phone itself ha
   if (have) { have.data = {...have.data, ...change}; have.text = JSON.stringify(have.data); have.at = Date.now(); }
 }
 export const file = (path) => get("file", {path});
-export const imageUrl = (path) => (/^https:\/\/cdn\.bsky\.app\//.test(path) ? path : /^(?:img|logos)\//.test(path)
+export const imageUrl = (path) => (/^https:\/\/(?:cdn|video|video\.cdn)\.bsky\.app\//.test(path) ? path : /^(?:img|logos)\//.test(path)
   ? "/api/app?" + new URLSearchParams({op: "image", path}) : "");
 
 const byDay = new Map(), DAYS = 4, KEPT = "/kept/feed";

@@ -525,7 +525,7 @@ def test_a_list_message_end_to_end(tmp_path, monkeypatch, capsys):
     assert github.files[("lists", "lists.json")]["flags"] == {"NASDAQ:AMD": "red"}
     assert set(json.loads((tmp_path / "added.json").read_text())) == {"NASDAQ:NVDA", "NASDAQ:AMD"}
     event.write_text(json.dumps({"inputs": {"text": json.dumps({"list": "170201612", "add": ["ZZZZ"]})}}), encoding="utf-8")
-    assert run.ci_list(settings) == 0 and "ZZZZ" in said[-1][1]
+    assert run.ci_list(settings) == 0 and "ZZZZ" in said[-1][1] and said[-1][0] == "app"
     assert lists.Lists(tmp_path, lists.Remote("t", github)).owners()[0]["symbols"] == ["NASDAQ:AMD", "NASDAQ:NVDA"]
     printed = capsys.readouterr().out
     assert "list: changed" in printed and "NVDA" not in printed               # the log is public

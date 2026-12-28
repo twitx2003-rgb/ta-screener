@@ -242,13 +242,13 @@ class Feed:
         return new
 
     def fill(self, stories: list[dict[str, Any]]) -> int:
-        """Stories ({"at", "html", "url"}: xnews.for_app) the app does not have, each into its own
+        """Stories ({"at", "html", "url", "images"}: xnews.for_app) the app does not have, each into its own
         day, silent. A story it has is known by its post's address. Returns how many were new."""
         added: dict[str, dict] = {}
 
         def change(head: str | None) -> dict[str, bytes]:
             added.clear()
-            made = [(s["url"], item("news", s["html"], [], s["at"], is_html=True, private=False, push=False)) for s in stories]
+            made = [(s["url"], item("news", s["html"], s.get("images") or [], s["at"], is_html=True, private=False, push=False)) for s in stories]
             days = {f"{s['at'].astimezone(HOME):%Y-%m-%d}" for s in stories}
             have = {day: self.branch.read(f"feed/{day}.json", head) or [] for day in days}
             told = "\n".join(x["html"] for items in have.values() for x in items)

@@ -164,6 +164,7 @@ button:disabled { opacity: .55; cursor: default; }
 .headline { font-size: 1.0625rem; font-weight: 600; line-height: 1.4; }
 .headline strong { font-weight: inherit; } .headline a { font-size: .8125rem; font-weight: 500; }
 .why { padding: .75rem 1rem; margin-block-start: .375rem; border-radius: 1rem; background: var(--sunk); font-size: .9375rem; }
+.pictured { grid-template-columns: minmax(0, 1fr) auto; column-gap: .75rem; } .pictured > * { grid-column: 1; } .pictured > .thumb { grid-column: 2; grid-row: 1 / span 3; align-self: start; object-position: center; }
 .story .picture { margin-block-start: .5rem; max-width: 32rem; }
 
 /* ------------------------------------------------------------ lists */

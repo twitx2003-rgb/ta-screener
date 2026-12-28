@@ -51,6 +51,11 @@ class Post:
     url: str
     created_at: str
     photo: str = ""              # the first attached photo's address, if any
+    thumb: str = ""              # else what the post shows: its link card's picture, its video's frame
+
+    @property
+    def picture(self) -> str:
+        return self.photo or self.thumb
 
 
 # --- what the last runs saw --------------------------------------------------------------
@@ -355,7 +360,8 @@ def for_app(state: dict[str, Any], since: int) -> list[dict[str, Any]]:
                 or not (r.get("url") and r.get("summary_he")):
             continue
         post = Post(id=str(r.get("id", "")), author=str(r.get("author", "")), text="", url=str(r["url"]), created_at="")
-        out.append({"at": datetime.fromtimestamp(int(r["at"]), timezone.utc), "url": post.url, "html": item(post, r)})
+        out.append({"at": datetime.fromtimestamp(int(r["at"]), timezone.utc), "url": post.url, "html": item(post, r),
+                    "images": [str(r["picture"])] if r.get("picture") else []})
     return out
 
 
@@ -444,42 +450,31 @@ def message(picks: list[tuple[Post, dict]]) -> str:
     return parts[0][:3900]
 
 
-CAPTION_MAX = 1024           # Telegram's limit for a photo's caption
-
-
 def deliver(picks: list[tuple[Post, dict]], send: Callable[[str], None],
-            send_photo: Callable[[str, str], None] | None, *,
-            send_album: Callable[[list[tuple[str, str]]], None] | None = None) -> int:
-    """A round's picks in one message (owner, 2026-10-01: "two stories in a round go in one
-    message, not two"), each with the post's own photo where it has one (a post without a photo
-    goes without a picture: owner, 2026-10-20). A lone pick goes as its photo with its text as
-    the caption; two or more go as one album whose first photo carries the whole text (or each
-    its own, when the whole is over Telegram's 1024). Without a photo, or with one Telegram
-    cannot fetch, the text goes alone. Returns how many photos went."""
-    texts = [item(post, pick_, with_image=True) for post, pick_ in picks]
-    photos = [(post.photo, text) for (post, _), text in zip(picks, texts) if post.photo and send_photo is not None]
-    if len(picks) == 1:
-        if photos and len(texts[0]) <= CAPTION_MAX:
-            try:
-                send_photo(*photos[0])
-                return 1
-            except ProviderError:
-                pass                         # Telegram could not fetch it
-        send(message(picks))
-        return 0
-    whole = "\n\n".join(texts)
-    if photos and len(whole) <= CAPTION_MAX:
-        photos = [(photos[0][0], whole)] + [(photo, "") for photo, _ in photos[1:]]
-    elif len(photos) < len(picks) or any(len(text) > CAPTION_MAX for text in texts):
-        photos = []
-    if photos and send_album is not None:
+            send_photo: Callable[[str, str], None] | None) -> int:
+    """Each pick on its own, with the picture its post went up with (owner, 2026-12-28; until then a
+    round went as one album for Telegram, and when its text was over a caption's 1024 characters
+    the pictures were dropped). In the app a story then keeps its own picture and its own
+    notification. A post without a picture goes as text. A failure on the first pick raises, so the
+    round is tried again; a later one does not, or the first would go twice (the app gets what is
+    missing from the day log: `for_app`). Returns how many pictures went."""
+    pictures = 0
+    for n, (post, pick_) in enumerate(picks):
+        text = item(post, pick_, with_image=True)
         try:
-            send_album(photos)
-            return len(photos)
+            if post.picture and send_photo is not None:
+                try:
+                    send_photo(post.picture, text)
+                    pictures += 1
+                    continue
+                except ProviderError:
+                    pass                     # Telegram could not fetch it
+            send(text)
         except ProviderError:
-            pass
-    send(whole if len(whole) <= 4000 else message(picks))
-    return 0
+            if n == 0:
+                raise
+            log.warning("a story of the round was not sent")
+    return pictures
 
 
 # --- one run ------------------------------------------------------------------------------
@@ -491,12 +486,13 @@ LIMIT_PAUSE_S = 3600         # after the subscription's usage limit, no model ca
 
 def _post_row(post: Post, added: int) -> dict:
     return {"id": post.id, "author": post.author, "text": post.text, "url": post.url,
-            "created_at": post.created_at, "photo": post.photo, "added": added}
+            "created_at": post.created_at, "photo": post.photo, "thumb": post.thumb, "added": added}
 
 
 def _row_post(row: dict) -> Post:
     return Post(id=str(row["id"]), author=str(row["author"]), text=str(row["text"]), url=str(row["url"]),
-                created_at=str(row.get("created_at", "")), photo=str(row.get("photo", "")))
+                created_at=str(row.get("created_at", "")), photo=str(row.get("photo", "")),
+                thumb=str(row.get("thumb", "")))
 
 
 def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any], send: Callable[[str], None],
@@ -504,9 +500,8 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
              weekend_min_importance: int = 4,
              llm_daily_cap: int = 45, llm_min_interval_s: int = 1200,
              max_per_round: int = 2, daily_max: int = 12,
-             holdings: list[str] | tuple = (), send_private: Callable[[str], None] | None = None,
+             holdings: list[str] | tuple = (), send_private: Callable[..., None] | None = None,
              send_photo: Callable[[str, str], None] | None = None,
-             send_album: Callable[[list[tuple[str, str]]], None] | None = None,
              fetch: Callable[[str], tuple[str, bytes] | None] = fetch_image,
              night_hours: tuple[str, str] | None = None, night_min_importance: int = 5,
              night_max_per_round: int = 1,
@@ -624,7 +619,7 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
                                    "importance": k["importance"], "summary_he": k["summary_he"],
                                    "analysis_he": k["analysis_he"], "sources": [a for a, _ in k["sources"]],
                                    "headline_he": k.get("headline_he", ""), "topic": k.get("topic", ""),
-                                   "sent": p.id in chosen} for p, k in every])[-DAY_LOG_MAX:]
+                                   "picture": p.picture, "sent": p.id in chosen} for p, k in every])[-DAY_LOG_MAX:]
         if send_photo is not None and any(p.photo for p, _ in picks):
             try:                             # a second look, at the pictures: never blocks the news
                 summary["explained"] = explain_images(picks, llm, fetch)
@@ -635,12 +630,13 @@ def run_once(*, accounts: list[str], source: Any, llm_factory: Callable[[], Any]
                 summary["explain_error"] = type(exc).__name__
         if mine and send_private is not None:
             try:                             # the private chat never blocks the group's news
-                send_private(watchlist.NEWS_HEAD + "\n\n" + message(mine))
+                shown = [p.picture for p, _ in mine if p.picture]
+                send_private(watchlist.NEWS_HEAD + "\n\n" + message(mine), *([shown] if shown else []))
                 summary["holding_news"] = len(mine)
             except ProviderError as exc:     # 2026-10-28: "bot was blocked by the user" (403)
                 summary["private_error"] = type(exc).__name__
         if picks:                            # a failed send raises: the state is not saved, the next pass retries
-            summary["photos"] = deliver(picks, send, send_photo, send_album=send_album)
+            summary["photos"] = deliver(picks, send, send_photo)
             sent_recent += [{"at": stamp, "author": p.author, "summary_he": k["summary_he"],
                              "headline_he": k.get("headline_he", ""),
                              "topic": k.get("topic", "")} for p, k in picks]

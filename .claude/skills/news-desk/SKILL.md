@@ -44,9 +44,9 @@ Talk to the owner in simple Hebrew. Code, comments and commits stay in English.
   (1-2 sentences: why it matters, what is exposed; explain, never forecast or advise),
   then under a picture 📊 one sentence on what the chart shows. Link ↗ to the post.
   Every line right-aligned (`notify.rtl`, applied inside `Telegram`).
-- **Pictures:** a picked post's photo goes as the Telegram photo, and a post without one goes
-  without a picture (2026-10-20); charts are explained by the `chart-reader` role; non-charts
-  get no 📊 line. Several stories in a round go as one album.
+- **Pictures (owner, 2026-12-28):** the picture the post went up with: its photo, else its link
+  card's picture or its video's first frame; photos that are charts are explained by the
+  `chart-reader` role, others get no 📊 line. Each story goes to the app on its own.
 - **Claude's share:** at most 60 calls a day, 15 of them kept for after the close, when the
   reports come out (2026-11-03), judged together every 30 minutes (`claude_daily_cap`,
   `claude_evening_reserve`, `claude_every_minutes`). Do not raise these without asking.

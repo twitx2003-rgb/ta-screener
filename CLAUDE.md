@@ -192,7 +192,10 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   Telegram, so it takes no tokens, but for my group with the bot"). Reports, alerts and news go to the app
   alone (`notify.from_environment` is an `AppOnly`; a message the app did not take raises, so it is tried
   again). The owner's group gets the lists, their watchlist's alerts, answers and notes on a broken run
-  (`owner_from_environment`). The webhook answers nobody else. Deleted: the big group's part, the daily deck
+  (`owner_from_environment`). The webhook answers nobody else.
+  Since 2026-12-28 (owner: "alerts from the app, nothing from Telegram") the lists, the watchlist's alerts
+  and the notes on a broken run go to the app alone too (`notify.OwnersApp`): on Telegram the bot only
+  answers what is written to it, and gives the sign-in code. Every workflow that sends needs `APP_FEED`. Deleted: the big group's part, the daily deck
   (its site stays as it was, on `gh-pages`), and the analyses Claude wrote after the evening report
   (`alerts.top_analyses` 0). Where older notes below say "the group" gets something, read: the app.
 - Every message Telegram takes is mirrored (`notify.Telegram._mirror` -> `appfeed.Feed`) to the branch
@@ -345,8 +348,9 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   reports come out (`xnews.claude_evening_reserve`, `xnews.before_close`). The picture that broke
   a quarter down and the investor call's summary were searches on X and went with its reader
   (2026-12-19; the code is in commit 13b9f57). Not replaced yet.
-- News pictures (owner, 2026-10-20): the post's own photo, and none for a post without one. Two or
-  more stories in a round: one album, the whole text on the first picture.
+- News pictures (owner, 2026-12-28: "bring the picture it goes up with"): the post's own photo, else its link
+  card's picture or its video's first frame (`Post.picture`). Each story goes to the app on its own, with its
+  picture and its own notification (`xnews.deliver`); the app's notifications of news are on for all of them.
 - TradingView's call limit (found 2026-10-09 in the runners' HTTP log; nights of 10-07 and
   10-08 lost): every MCP answer carries `x-ratelimit-limit: 20` per server (about three behind
   the balancer, so about 60 calls a minute); past it, HTTP 429 with `retry-after: 60`. The SDK

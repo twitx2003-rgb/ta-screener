@@ -20,17 +20,17 @@ const stockLink = (t, ...children) => el("a", {href: "#/stock/" + t, class: "sto
 
 const listed = (t, name) => el("a", {href: "#/stock/" + t, class: "stock-link"}, badge(t), ticker(t), el("span", {class: "name"}, name || ""));
 
-function picture(path, alt) {
+function picture(path, alt, what = "הגרף") {
   const src = imageUrl(path);
   if (!src) return "";
-  return el("button", {class: "picture", type: "button", "aria-label": "הגדלת הגרף", on: {click: () => zoom(src, alt)}},
-    el("img", {src, alt, width: 760, height: 440, loading: "lazy", decoding: "async"}));
+  return el("button", {class: "picture", type: "button", "aria-label": "הגדלת " + what, on: {click: () => zoom(src, alt, what)}},
+    el("img", {src, alt, width: 760, height: 440, loading: "lazy", decoding: "async", on: {error: (e) => { if (what !== "הגרף") e.target.closest(".picture").remove(); }}}));
 }
-function zoom(src, alt) {
+function zoom(src, alt, what) {
   const box = document.getElementById("viewer"), img = el("img", {src, alt});
   img.addEventListener("click", () => img.classList.toggle("near"));
   box.replaceChildren(el("button", {class: "icon-button", type: "button", "aria-label": "סגירה", on: {click: () => box.close()}}, icon("close")),
-    el("div", {class: "stage", dir: "ltr"}, img), el("p", {}, "לחיצה על הגרף מקרבת"));
+    el("div", {class: "stage", dir: "ltr"}, img), el("p", {}, `לחיצה על ${what} מקרבת`));
   box.showModal();
 }
 
@@ -129,12 +129,13 @@ export async function message({id}) {
 // ------------------------------------------------------------------ news
 const LEVELS = {3: "חשוב מאוד", 2: "חשוב", 1: ""};
 function story(s, short) {
-  const picked = s.images.filter(Boolean);
-  return el("li", {class: "story level" + s.level},
+  const picked = s.images.filter(Boolean), small = short && picked.length ? imageUrl(picked[0]) : "";
+  return el("li", {class: "story level" + s.level + (small ? " pictured" : "")},
+    small ? el("img", {class: "thumb", src: small, alt: "", width: 84, height: 60, loading: "lazy", on: {error: (e) => e.target.remove()}}) : "",
     el("p", {class: "small"}, el("time", {datetime: s.at}, clock(s.at)), LEVELS[s.level] ? el("b", {}, LEVELS[s.level]) : ""),
     el("p", {class: "headline"}, lineOf(s.head)), s.body.map((l) => el("p", {}, lineOf(l))),
     s.why && !short ? el("p", {class: "why"}, lineOf(s.why)) : "",
-    !short ? picked.map((p) => picture(p, s.picture || "תמונה מהידיעה")) : "", s.picture && !short ? el("p", {class: "small"}, lineOf(s.picture)) : "");
+    !short ? picked.map((p) => picture(p, s.picture || "תמונה מהידיעה", "התמונה")) : "", s.picture && !short ? el("p", {class: "small"}, lineOf(s.picture)) : "");
 }
 export async function news({query}) {
   await feed.ready();

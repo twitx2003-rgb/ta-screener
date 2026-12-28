@@ -32,10 +32,11 @@ def test_a_move_is_told_at_each_further_step_once():
     assert text.startswith("📌 <b>תנועה חריגה ברשימה שלך</b>") and "BBB ▼ -4.2%" in text
 
 
-def test_the_watchlist_goes_to_the_owners_private_chat(monkeypatch):
+def test_the_watchlist_goes_to_the_owners_app(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:" + "x" * 30)
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
-    assert notify.from_environment().chat_id == "app" and notify.owner_from_environment().chat_id == "42"
+    assert notify.from_environment().chat_id == notify.owner_from_environment().chat_id == "app"
+    assert notify.owner_from_environment().PRIVATE
 
 
 def test_the_kept_list_is_used_only_for_its_id(tmp_path):

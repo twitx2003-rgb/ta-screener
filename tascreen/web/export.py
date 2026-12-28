@@ -22,7 +22,7 @@ WEB_DIR = Path(__file__).resolve().parent
 APP_DIR = WEB_DIR / "app"
 
 POLICY = "; ".join(["default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'",
-                    "img-src 'self' https://cdn.bsky.app", "connect-src 'self'", "manifest-src 'self'", "worker-src 'self'",
+                    "img-src 'self' https://cdn.bsky.app https://video.bsky.app https://video.cdn.bsky.app", "connect-src 'self'", "manifest-src 'self'", "worker-src 'self'",
                     "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'"])
 VERCEL_CONFIG = {
     "headers": [
