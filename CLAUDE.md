@@ -366,10 +366,14 @@ Exit codes: 0 ok, 1 failed, 2 bad args.
   (`tascreen/reports.py`; no free source has the investor calls); a short session no longer restarts the
   watch; `tascreen/line_study.py` (`--line-study`, live-study.yml): what was sent month by month, the
   follow-up's nights in counts, the breakout-line rule on the past. Read it before changing a filter.
-- Live alerts hardly ever come (3 from 2026-10-29 to 2026-12-28). Found: `live_max_symbols` (50) takes the
-  nearest stocks of all exchanges BEFORE the money-flow, stretched and Nasdaq filters, so few are left.
-  `tascreen/live_study.py` (`--live-study`, live-study.yml) replays the saved scans with and without each
-  filter: numbers to the app, counts to the log. The owner chooses by them; nothing is changed yet.
+- What the two studies said (2026-12-28, 64 sessions of scans; counts, the returns are in the owner's app).
+  Live alerts: the cap on 50 stocks changes nothing (it was thought to be the cause). Of about 48 stocks a
+  day near a line, 24 are of the patterns that are sent, 5 pass the money flow, 3 are not stretched, 1 is on
+  Nasdaq. Loosening gives more alerts, not clearly better ones; most closed back under the line in 10 sessions.
+  What was sent: a third of the opportunities rose and more than half fell to their exit; the picks and the
+  live alerts about half and half. The breakout-line rule: no clear edge over the average stock (46% beat it,
+  50% since February). The follow-up's evenings with nothing were right. No filter was changed: the owner
+  chooses. `python run.py --live-study`, `--line-study` (live-study.yml) say it again.
 - TradingView's call limit (found 2026-10-09 in the runners' HTTP log; nights of 10-07 and
   10-08 lost): every MCP answer carries `x-ratelimit-limit: 20` per server (about three behind
   the balancer, so about 60 calls a minute); past it, HTTP 429 with `retry-after: 60`. The SDK
